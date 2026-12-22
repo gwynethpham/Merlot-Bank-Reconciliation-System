@@ -53,6 +53,10 @@ const HEADER_REDACT_PATHS = [
   'req.headers.Cookie',
   'res.headers["set-cookie"]',
   'res.headers["Set-Cookie"]',
+  'err.where',
+  'err.detail',
+  'err.internalQuery',
+  'err.parameters',
 ] as const;
 
 export const DEFAULT_REDACT_PATHS: readonly string[] = [

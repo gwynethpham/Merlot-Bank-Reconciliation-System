@@ -49,6 +49,10 @@ export class ProblemDetailsExceptionFilter implements ExceptionFilter {
 
     const problem = this.toProblemDetails(exception, instance, correlationId);
 
+    if (response.headersSent) {
+      return;
+    }
+
     response
       .status(problem.status)
       .setHeader('Content-Type', PROBLEM_JSON_CONTENT_TYPE)
