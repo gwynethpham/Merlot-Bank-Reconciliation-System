@@ -1,0 +1,82 @@
+# ---------------------------------------------------------------------------
+# Bank Reconciliation System — see docs/instruction.md §9 (layout) and §10.2.
+# The repository is public: no secret, state file or real hostname is ever
+# committed (§10.2, §11).
+# ---------------------------------------------------------------------------
+
+# --- Node.js / pnpm workspaces (apps/*, libs/*) ----------------------------
+node_modules/
+.pnpm-store/
+.pnpm-debug.log*
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# --- Build output (NestJS / TypeScript) ------------------------------------
+dist/
+build/
+out/
+*.tsbuildinfo
+.nest/
+
+# --- Tests (Jest, Testcontainers) ------------------------------------------
+coverage/
+.nyc_output/
+junit*.xml
+reports/
+
+# --- Secrets / environment (§10.1: git-ignored .env / .tfvars) --------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+!*.key.example
+jwks*.json
+!jwks*.example.json
+
+# --- Terraform (infra/terraform, §10.2) -------------------------------------
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.auto.tfvars
+!*.tfvars.example
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.terraformrc
+terraform.rc
+*.tfplan
+tfplan
+
+# --- Benchmark samples (scripts/generate-sample.ts, §12) --------------------
+# 1M-row CSV/XLSX files are generated, never committed.
+samples/
+scripts/samples/
+*.sample.csv
+*.sample.xlsx
+
+# --- Logs & runtime --------------------------------------------------------
+logs/
+*.log
+pids/
+*.pid
+tmp/
+.tmp/
+
+# --- Local tooling ---------------------------------------------------------
+graphify-out/
+
+# --- Editors / OS ----------------------------------------------------------
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
+*.swo
