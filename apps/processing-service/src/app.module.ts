@@ -19,6 +19,8 @@ import {
   HealthService,
   LoggingModule,
   MESSAGE_BUS_TOKEN,
+  MetricsModule,
+  MetricsService,
   OutboxRelay,
   ProblemDetailsExceptionFilter,
   createPostgresHealthIndicator,
@@ -155,6 +157,9 @@ export class ProcessingWorkerLifecycle implements OnModuleInit, OnApplicationShu
       service: 'processing-service',
       level: process.env['LOG_LEVEL'] ?? 'info',
     }),
+    MetricsModule.forRoot({
+      service: 'processing-service',
+    }),
   ],
   controllers: [HealthController, InternalErrorsController],
   providers: [
@@ -251,6 +256,7 @@ export class ProcessingWorkerLifecycle implements OnModuleInit, OnApplicationShu
         PARSER_REGISTRY_TOKEN,
         ENV_CONFIG_TOKEN,
         AppLoggerService,
+        MetricsService,
       ],
       useFactory: (
         jobRepo: ProcessingJobRepositoryPort,
@@ -259,6 +265,7 @@ export class ProcessingWorkerLifecycle implements OnModuleInit, OnApplicationShu
         parserRegistry: ParserRegistry,
         config: ProcessingServiceEnv,
         logger: AppLoggerService,
+        metrics: MetricsService,
       ): ProcessImportUseCase =>
         new ProcessImportUseCase(
           jobRepo,
@@ -270,15 +277,17 @@ export class ProcessingWorkerLifecycle implements OnModuleInit, OnApplicationShu
             leaseDurationMs: config.LEASE_DURATION_MS,
           },
           logger.raw,
+          metrics,
         ),
     },
     {
       provide: HandleDlqUseCase,
-      inject: [PROCESSING_JOB_REPOSITORY_TOKEN, AppLoggerService],
+      inject: [PROCESSING_JOB_REPOSITORY_TOKEN, AppLoggerService, MetricsService],
       useFactory: (
         jobRepo: ProcessingJobRepositoryPort,
         logger: AppLoggerService,
-      ): HandleDlqUseCase => new HandleDlqUseCase(jobRepo, logger.raw),
+        metrics: MetricsService,
+      ): HandleDlqUseCase => new HandleDlqUseCase(jobRepo, logger.raw, metrics),
     },
     {
       provide: OUTBOX_RELAY_TOKEN,

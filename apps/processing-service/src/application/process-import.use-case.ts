@@ -8,12 +8,13 @@ import {
   type ProcessProgressedEnvelope,
   type ProcessRequestedEnvelope,
 } from '@bankrec/contracts';
-import type { PinoLogger } from '@bankrec/common';
+import type { ImportFileType, PinoLogger } from '@bankrec/common';
 import { validateRow, type ValidatedTransaction } from '../domain/index.js';
 import type { ParserRegistry } from '../infrastructure/parsers/parser.registry.js';
 import { LeaseLostError, UnrecoverableFileError } from './errors.js';
 import type { BatchWriterPort, RowErrorRecord } from './ports/batch-writer.port.js';
 import type { ObjectReaderPort } from './ports/object-reader.port.js';
+import type { ProcessingMetricsPort } from './ports/processing-metrics.port.js';
 import type {
   ProcessingJobRecord,
   ProcessingJobRepositoryPort,
@@ -50,6 +51,17 @@ function sanitizeErrorForLog(err: unknown): {
   return { errorName: typeof err };
 }
 
+function detectFileType(fileName: string): ImportFileType {
+  const lower = fileName.trim().toLowerCase();
+  if (lower.endsWith('.xlsx')) {
+    return 'xlsx';
+  }
+  if (lower.endsWith('.csv')) {
+    return 'csv';
+  }
+  return 'unknown';
+}
+
 export class ProcessImportUseCase {
   private readonly progressThrottle: ProgressThrottle;
 
@@ -60,6 +72,7 @@ export class ProcessImportUseCase {
     private readonly parserRegistry: ParserRegistry,
     private readonly config: ProcessImportConfig,
     private readonly logger?: PinoLogger,
+    private readonly metrics?: ProcessingMetricsPort,
   ) {
     this.progressThrottle = new ProgressThrottle(config.progressIntervalMs ?? 1000);
   }
@@ -104,6 +117,9 @@ export class ProcessImportUseCase {
     let checkpointRowNo = leased.lastRowNo;
     let validRowsTotal = leased.validRows;
     let invalidRowsTotal = leased.invalidRows;
+    const fileType = detectFileType(fileName);
+    const jobStartedAt = performance.now();
+    let rowsProcessedInRun = 0;
 
     let pendingValid: ValidatedTransaction[] = [];
     let pendingErrors: RowErrorRecord[] = [];
@@ -149,6 +165,9 @@ export class ProcessImportUseCase {
         lastBufferedRowNo = rawRow.rowNo;
 
         if (pendingValid.length + pendingErrors.length >= this.config.batchSize) {
+          const batchValidCount = pendingValid.length;
+          const batchErrorCount = pendingErrors.length;
+          const batchStartedAt = performance.now();
           const result = await this.batchWriter.writeBatch({
             jobId,
             workerId: context.workerId,
@@ -160,6 +179,10 @@ export class ProcessImportUseCase {
             validRows: pendingValid,
             errorRows: pendingErrors,
           });
+          this.metrics?.observeBatchDuration(fileType, (performance.now() - batchStartedAt) / 1000);
+          this.metrics?.incRowsProcessed(fileType, 'valid', batchValidCount);
+          this.metrics?.incRowsProcessed(fileType, 'invalid', batchErrorCount);
+          rowsProcessedInRun += batchValidCount + batchErrorCount;
 
           checkpointSheetNo = result.lastSheetNo;
           checkpointRowNo = result.lastRowNo;
@@ -203,6 +226,9 @@ export class ProcessImportUseCase {
       }
 
       if (pendingValid.length + pendingErrors.length > 0) {
+        const batchValidCount = pendingValid.length;
+        const batchErrorCount = pendingErrors.length;
+        const batchStartedAt = performance.now();
         const result = await this.batchWriter.writeBatch({
           jobId,
           workerId: context.workerId,
@@ -214,6 +240,10 @@ export class ProcessImportUseCase {
           validRows: pendingValid,
           errorRows: pendingErrors,
         });
+        this.metrics?.observeBatchDuration(fileType, (performance.now() - batchStartedAt) / 1000);
+        this.metrics?.incRowsProcessed(fileType, 'valid', batchValidCount);
+        this.metrics?.incRowsProcessed(fileType, 'invalid', batchErrorCount);
+        rowsProcessedInRun += batchValidCount + batchErrorCount;
 
         checkpointSheetNo = result.lastSheetNo;
         checkpointRowNo = result.lastRowNo;
@@ -255,6 +285,9 @@ export class ProcessImportUseCase {
           'Lease lost before terminal completion commit; acking zombie delivery',
         );
       } else {
+        const durationSeconds = Math.max((performance.now() - jobStartedAt) / 1000, 0.0001);
+        this.metrics?.observeJobDuration(fileType, finalStatus, durationSeconds);
+        this.metrics?.setRowsPerSecond(fileType, rowsProcessedInRun / durationSeconds);
         this.logger?.info(
           {
             event: 'job_completed',
@@ -302,6 +335,9 @@ export class ProcessImportUseCase {
           failureReason: err.code,
           envelope: failedEnvelope,
         });
+
+        const durationSeconds = Math.max((performance.now() - jobStartedAt) / 1000, 0.0001);
+        this.metrics?.observeJobDuration(fileType, 'FAILED', durationSeconds);
 
         this.logger?.warn(
           {

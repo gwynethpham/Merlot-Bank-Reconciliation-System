@@ -16,6 +16,7 @@ import {
   HealthController,
   HealthService,
   LoggingModule,
+  MetricsModule,
   ProblemDetailsExceptionFilter,
   createPostgresHealthIndicator,
   type HealthIndicator,
@@ -119,6 +120,12 @@ export class AppModule {
         LoggingModule.forRoot({
           service: 'identity-service',
           level: env['LOG_LEVEL'] ?? 'info',
+        }),
+        MetricsModule.forRoot({
+          service: 'identity-service',
+          ...(env['METRICS_INTERNAL_TOKEN']
+            ? { internalToken: env['METRICS_INTERNAL_TOKEN'] }
+            : {}),
         }),
       ],
       controllers: [HealthController, TokenController],

@@ -20,6 +20,7 @@ import {
   JwtAuthGuard,
   LoggingModule,
   MESSAGE_BUS_TOKEN,
+  MetricsModule,
   OutboxRelay,
   ProblemDetailsExceptionFilter,
   createPostgresHealthIndicator,
@@ -189,6 +190,12 @@ export class AppModule {
         LoggingModule.forRoot({
           service: 'import-service',
           level: env['LOG_LEVEL'] ?? 'info',
+        }),
+        MetricsModule.forRoot({
+          service: 'import-service',
+          ...(env['METRICS_INTERNAL_TOKEN']
+            ? { internalToken: env['METRICS_INTERNAL_TOKEN'] }
+            : {}),
         }),
       ],
       controllers: [HealthController, ImportsController],
