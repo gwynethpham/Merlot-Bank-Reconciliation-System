@@ -79,16 +79,28 @@ function isCsvSyntaxError(err: unknown): boolean {
   return false;
 }
 
+export const DEFAULT_CSV_MAX_RECORD_BYTES = 1024 * 1024; // 1 MiB per CSV record (P7-15)
+
+export interface CsvFileParserOptions {
+  readonly maxRecordBytes?: number;
+}
+
 /**
  * Streaming CSV FileParser per docs/instruction.md §3.4 & §6.1:
  * - UTF-8 with BOM stripped
  * - Case-insensitive trimmed headers (extra columns ignored)
  * - Empty rows skipped while preserving physical file line numbers as rowNo
+ * - Enforces per-record byte cap (max_record_size) to bound parser memory (P7-15)
  * - Missing required header throws UnrecoverableFileError('INVALID_HEADER')
  * - Source I/O errors (e.g. S3 ECONNRESET) propagate as transient errors for retry
  */
 export class CsvFileParser implements FileParser {
   public readonly fileType = 'csv' as const;
+  private readonly maxRecordBytes: number;
+
+  constructor(options?: CsvFileParserOptions) {
+    this.maxRecordBytes = options?.maxRecordBytes ?? DEFAULT_CSV_MAX_RECORD_BYTES;
+  }
 
   async *parse(input: FileParserInput): AsyncIterable<RawRow> {
     const source = toReadableStream(input);
@@ -97,6 +109,7 @@ export class CsvFileParser implements FileParser {
       info: true,
       relax_column_count: true,
       skip_empty_lines: false,
+      max_record_size: this.maxRecordBytes,
     });
 
     let sourceError: Error | null = null;

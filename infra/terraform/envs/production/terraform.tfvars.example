@@ -3,4 +3,8 @@
 
 region              = "ap-southeast-1"
 image_tag           = "v1.0.0"
-acm_certificate_arn = "arn:aws:acm:ap-southeast-1:000000000000:certificate/00000000-0000-0000-0000-000000000000"
+# Public edge = CloudFront (AWS-generated https://dxxxx.cloudfront.net) -> VPC origin -> internal ALB.
+# Optional custom domain: request a us-east-1 ACM certificate, add its validation CNAME at your DNS
+# provider (e.g. MatBao), then CNAME the hostname to the cloudfront_domain_name output.
+custom_domain                 = ""
+custom_domain_certificate_arn = ""

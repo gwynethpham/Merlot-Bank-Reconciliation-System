@@ -18,18 +18,13 @@ variable "vpc_id" {
   type        = string
 }
 
-variable "public_subnet_ids" {
-  description = "Public subnet IDs for the public ALB."
-  type        = list(string)
-}
-
 variable "app_subnet_ids" {
-  description = "Private application subnet IDs for ECS Fargate services."
+  description = "Private application subnet IDs for ECS Fargate services and the internal ALB."
   type        = list(string)
 }
 
 variable "alb_security_group_id" {
-  description = "Security group ID attached to the public ALB."
+  description = "Security group ID attached to the internal ALB (CloudFront VPC origin ingress only)."
   type        = string
 }
 
@@ -48,9 +43,45 @@ variable "processing_security_group_id" {
   type        = string
 }
 
-variable "acm_certificate_arn" {
-  description = "ACM TLS certificate ARN attached to the ALB HTTPS listener."
+variable "custom_domain" {
+  description = "Optional public hostname (e.g. api.example.vn) served by CloudFront. Empty uses the default *.cloudfront.net domain."
   type        = string
+  default     = ""
+  nullable    = false
+
+  validation {
+    condition     = var.custom_domain == "" || can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$", var.custom_domain))
+    error_message = "custom_domain must be empty or a lowercase DNS hostname such as api.example.vn."
+  }
+}
+
+variable "custom_domain_certificate_arn" {
+  description = "ACM certificate ARN in us-east-1 covering custom_domain (required only when custom_domain is set)."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "cloudfront_origin_read_timeout" {
+  description = "Seconds CloudFront waits for the internal ALB response (1-60 by default; up to 180 after a CloudFront quota increase)."
+  type        = number
+  default     = 60
+
+  validation {
+    condition     = var.cloudfront_origin_read_timeout >= 1 && var.cloudfront_origin_read_timeout <= 180
+    error_message = "cloudfront_origin_read_timeout must be between 1 and 180 seconds."
+  }
+}
+
+variable "cloudfront_price_class" {
+  description = "CloudFront price class (PriceClass_200 includes Asia edge locations incl. Vietnam/Singapore)."
+  type        = string
+  default     = "PriceClass_200"
+
+  validation {
+    condition     = contains(["PriceClass_100", "PriceClass_200", "PriceClass_All"], var.cloudfront_price_class)
+    error_message = "cloudfront_price_class must be PriceClass_100, PriceClass_200 or PriceClass_All."
+  }
 }
 
 variable "alb_idle_timeout" {
@@ -139,4 +170,18 @@ variable "log_retention_days" {
   description = "CloudWatch Logs retention period in days."
   type        = number
   default     = 30
+}
+
+variable "service_connect_tls_pca_arn" {
+  description = "Optional AWS Private CA ARN enabling native ECS Service Connect mTLS between internal services (P7-14)."
+  type        = string
+  default     = null
+  nullable    = true
+}
+
+variable "service_connect_tls_role_arn" {
+  description = "Optional IAM role ARN authorizing ECS Service Connect to issue TLS certificates from Private CA (P7-14)."
+  type        = string
+  default     = null
+  nullable    = true
 }

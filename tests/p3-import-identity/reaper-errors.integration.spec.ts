@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { Module } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
 import { ProblemDetailsExceptionFilter } from '@bankrec/common';
+import { CursorPagedErrorRowsDtoSchema } from '@bankrec/contracts';
 import { Test } from '@nestjs/testing';
 import bcrypt from 'bcryptjs';
 import type { Pool } from 'pg';
@@ -316,27 +317,31 @@ describe('Import Service Reaper & Error Report Proxy Integration (P3-07, P3-08: 
       .set('Authorization', `Bearer ${tokenB}`);
     expect(nonOwner.status).toBe(404);
 
-    // AC-22: Paged JSON proxy (limit=2 -> 2 items + nextCursor, then page 2 -> 1 item + null)
+    // AC-22 & P7-16 (R-9): Paged JSON proxy returns fileName and conforms to CursorPagedErrorRowsDtoSchema
     const page1 = await request(server)
       .get(`/v1/imports/${jobId}/errors?limit=2`)
       .set('Authorization', `Bearer ${tokenA}`);
     expect(page1.status).toBe(200);
-    expect(page1.body.jobId).toBe(jobId);
-    expect(page1.body.items).toHaveLength(2);
-    expect(page1.body.items[0].rowNo).toBe(2);
-    expect(page1.body.items[1].rowNo).toBe(3);
-    expect(typeof page1.body.nextCursor).toBe('string');
+    const parsedPage1 = CursorPagedErrorRowsDtoSchema.parse(page1.body);
+    expect(parsedPage1.jobId).toBe(jobId);
+    expect(parsedPage1.fileName).toBe('errors-report.csv');
+    expect(parsedPage1.items).toHaveLength(2);
+    expect(parsedPage1.items[0]?.rowNo).toBe(2);
+    expect(parsedPage1.items[1]?.rowNo).toBe(3);
+    expect(typeof parsedPage1.nextCursor).toBe('string');
 
     const page2 = await request(server)
       .get(
-        `/v1/imports/${jobId}/errors?limit=2&cursor=${encodeURIComponent(page1.body.nextCursor as string)}`,
+        `/v1/imports/${jobId}/errors?limit=2&cursor=${encodeURIComponent(parsedPage1.nextCursor as string)}`,
       )
       .set('Authorization', `Bearer ${tokenA}`);
     expect(page2.status).toBe(200);
-    expect(page2.body.items).toHaveLength(1);
-    expect(page2.body.items[0].sheetNo).toBe(2);
-    expect(page2.body.items[0].rowNo).toBe(4);
-    expect(page2.body.nextCursor).toBeNull();
+    const parsedPage2 = CursorPagedErrorRowsDtoSchema.parse(page2.body);
+    expect(parsedPage2.fileName).toBe('errors-report.csv');
+    expect(parsedPage2.items).toHaveLength(1);
+    expect(parsedPage2.items[0]?.sheetNo).toBe(2);
+    expect(parsedPage2.items[0]?.rowNo).toBe(4);
+    expect(parsedPage2.nextCursor).toBeNull();
 
     // AC-23: Streamed CSV report with formula-injection guard & raw amount sign
     const csvRes = await request(server)

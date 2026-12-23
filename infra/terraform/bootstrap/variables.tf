@@ -34,3 +34,10 @@ variable "github_oidc_thumbprints" {
     "1c58a3a8518e8759bf075b76b750d4f2df264fcd",
   ]
 }
+
+variable "provision_permissions_boundary_arn" {
+  description = "Optional IAM permissions boundary ARN attached to per-environment Terraform provisioning roles (P7-19)."
+  type        = string
+  default     = null
+  nullable    = true
+}

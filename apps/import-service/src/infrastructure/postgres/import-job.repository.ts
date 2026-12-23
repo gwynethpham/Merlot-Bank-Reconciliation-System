@@ -14,6 +14,7 @@ import type {
   FinalizeUploadResult,
   ImportJobRepositoryPort,
   LifecycleTransitionResult,
+  PendingObjectCleanup,
   ProcessingEventEnvelope,
   StaleUploadingJob,
 } from '../../application/ports/import-job.repository.port.js';
@@ -126,6 +127,17 @@ async function enqueueProcessCommand(
 
 export class PostgresImportJobRepository implements ImportJobRepositoryPort {
   constructor(private readonly pool: Pool) {}
+
+  async findById(jobId: string): Promise<ImportJobRecord | null> {
+    const result = await this.pool.query<DbImportJobRow>(
+      `SELECT *
+         FROM import.jobs
+        WHERE id = $1`,
+      [jobId],
+    );
+    const row = result.rows[0];
+    return row ? mapJobRow(row) : null;
+  }
 
   async findByIdForOwner(jobId: string, uploadedBy: string): Promise<ImportJobRecord | null> {
     const result = await this.pool.query<DbImportJobRow>(
@@ -482,6 +494,7 @@ export class PostgresImportJobRepository implements ImportJobRepositoryPort {
                   last_event_seq = $2,
                   updated_at = now()
             WHERE id = $1
+              AND attempt = $5
               AND last_event_seq < $2
               AND status IN ('QUEUED', 'PROCESSING')`,
           [
@@ -489,6 +502,7 @@ export class PostgresImportJobRepository implements ImportJobRepositoryPort {
             envelope.seq,
             envelope.payload.validRows,
             envelope.payload.invalidRows,
+            envelope.payload.attempt,
           ],
         );
         rowCount = res.rowCount ?? 0;
@@ -503,6 +517,7 @@ export class PostgresImportJobRepository implements ImportJobRepositoryPort {
                   completed_at = now(),
                   updated_at = now()
             WHERE id = $1
+              AND attempt = $6
               AND last_event_seq < $2
               AND status IN ('QUEUED', 'PROCESSING')`,
           [
@@ -511,6 +526,7 @@ export class PostgresImportJobRepository implements ImportJobRepositoryPort {
             envelope.payload.status,
             envelope.payload.validRows,
             envelope.payload.invalidRows,
+            envelope.payload.attempt,
           ],
         );
         rowCount = res.rowCount ?? 0;
@@ -525,6 +541,7 @@ export class PostgresImportJobRepository implements ImportJobRepositoryPort {
                   completed_at = now(),
                   updated_at = now()
             WHERE id = $1
+              AND attempt = $6
               AND last_event_seq < $2
               AND status IN ('QUEUED', 'PROCESSING')`,
           [
@@ -533,6 +550,7 @@ export class PostgresImportJobRepository implements ImportJobRepositoryPort {
             envelope.payload.validRows,
             envelope.payload.invalidRows,
             envelope.payload.failureReason,
+            envelope.payload.attempt,
           ],
         );
         rowCount = res.rowCount ?? 0;
@@ -564,17 +582,25 @@ export class PostgresImportJobRepository implements ImportJobRepositoryPort {
             ORDER BY updated_at ASC
             LIMIT $2
             FOR UPDATE SKIP LOCKED
+         ),
+         reaped AS (
+           UPDATE import.jobs AS j
+              SET status = 'FAILED',
+                  failure_reason = 'UPLOAD_ABORTED',
+                  idempotency_key = NULL,
+                  completed_at = now(),
+                  updated_at = now()
+             FROM stale
+            WHERE j.id = stale.id
+              AND j.status = 'UPLOADING'
+            RETURNING j.id, j.storage_key
+         ),
+         enqueued AS (
+           INSERT INTO import.object_cleanups (storage_key, job_id)
+           SELECT storage_key, id FROM reaped
+           ON CONFLICT (storage_key) DO NOTHING
          )
-         UPDATE import.jobs AS j
-            SET status = 'FAILED',
-                failure_reason = 'UPLOAD_ABORTED',
-                idempotency_key = NULL,
-                completed_at = now(),
-                updated_at = now()
-           FROM stale
-          WHERE j.id = stale.id
-            AND j.status = 'UPLOADING'
-          RETURNING j.id, j.storage_key`,
+         SELECT id, storage_key FROM reaped`,
         [olderThanMs, limit],
       );
       await client.query('COMMIT');
@@ -585,6 +611,72 @@ export class PostgresImportJobRepository implements ImportJobRepositoryPort {
     } finally {
       client.release();
     }
+  }
+
+  async enqueueObjectCleanup(input: {
+    readonly storageKey: string;
+    readonly jobId: string;
+    readonly lastError?: string;
+  }): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO import.object_cleanups (storage_key, job_id, last_error)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (storage_key) DO UPDATE
+         SET last_error = COALESCE(EXCLUDED.last_error, import.object_cleanups.last_error),
+             next_retry_at = LEAST(import.object_cleanups.next_retry_at, now())`,
+      [input.storageKey, input.jobId, input.lastError ?? null],
+    );
+  }
+
+  async claimPendingObjectCleanups(limit: number): Promise<readonly PendingObjectCleanup[]> {
+    // Exclude any storage_key still referenced by an active, committed, or retryable job (P7-17, R-11).
+    const res = await this.pool.query<{
+      storage_key: string;
+      job_id: string;
+      attempts: number;
+    }>(
+      `SELECT c.storage_key, c.job_id, c.attempts
+         FROM import.object_cleanups c
+        WHERE c.next_retry_at <= now()
+          AND NOT EXISTS (
+            SELECT 1
+              FROM import.jobs j
+             WHERE j.storage_key = c.storage_key
+               AND (
+                 j.status IN ('UPLOADING', 'QUEUED', 'PROCESSING', 'AWAITING_CONFIRMATION', 'COMPLETED', 'COMPLETED_WITH_ERRORS')
+                 OR (j.status = 'FAILED' AND j.failure_reason IS DISTINCT FROM 'UPLOAD_ABORTED')
+               )
+          )
+        ORDER BY c.next_retry_at ASC, c.created_at ASC
+        LIMIT $1`,
+      [limit],
+    );
+    return res.rows.map((row) => ({
+      storageKey: row.storage_key,
+      jobId: row.job_id,
+      attempts: row.attempts,
+    }));
+  }
+
+  async completeObjectCleanup(storageKey: string): Promise<void> {
+    await this.pool.query('DELETE FROM import.object_cleanups WHERE storage_key = $1', [
+      storageKey,
+    ]);
+  }
+
+  async rescheduleObjectCleanup(input: {
+    readonly storageKey: string;
+    readonly errorName: string;
+    readonly backoffMs: number;
+  }): Promise<void> {
+    await this.pool.query(
+      `UPDATE import.object_cleanups
+          SET attempts = attempts + 1,
+              last_error = $2,
+              next_retry_at = now() + ($3::bigint * interval '1 millisecond')
+        WHERE storage_key = $1`,
+      [input.storageKey, input.errorName, input.backoffMs],
+    );
   }
 
   async expireIdempotencyKeys(olderThanMs: number): Promise<number> {

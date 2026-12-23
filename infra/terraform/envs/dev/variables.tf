@@ -53,6 +53,33 @@ variable "s3_secret_key" {
   sensitive   = true
 }
 
+variable "s3_processing_access_key" {
+  description = "Optional dedicated read-only SeaweedFS S3 access key for processing-service (P7-12)."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "s3_processing_secret_key" {
+  description = "Optional dedicated read-only SeaweedFS S3 secret key for processing-service (P7-12)."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "enable_internal_tls" {
+  description = "Enable verified TLS on VPS internal Docker network links (P7-14)."
+  type        = bool
+  default     = false
+}
+
+variable "internal_tls_cert_dir" {
+  description = "Host directory on the VPS containing private CA and service certificates when enable_internal_tls is true."
+  type        = string
+  default     = null
+  nullable    = true
+}
+
 variable "identity_db_password" {
   description = "Least-privilege PostgreSQL password for identity_svc role."
   type        = string

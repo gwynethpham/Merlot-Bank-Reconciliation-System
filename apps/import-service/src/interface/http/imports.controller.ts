@@ -30,7 +30,7 @@ import {
   PROCESSING_CLIENT_TOKEN,
   type ProcessingErrorsClientPort,
 } from '../../infrastructure/http/processing.client.js';
-import type { PerClientRateLimiter } from './rate-limiter.js';
+import type { UploadRateLimiterPort } from './rate-limiter.js';
 
 export const RATE_LIMITER_TOKEN = Symbol('IMPORT_RATE_LIMITER');
 
@@ -66,7 +66,7 @@ export class ImportsController {
     @Inject(JobLifecycleUseCase) private readonly lifecycle: JobLifecycleUseCase,
     @Inject(PROCESSING_CLIENT_TOKEN)
     private readonly processingClient: ProcessingErrorsClientPort,
-    @Inject(RATE_LIMITER_TOKEN) private readonly rateLimiter: PerClientRateLimiter,
+    @Inject(RATE_LIMITER_TOKEN) private readonly rateLimiter: UploadRateLimiterPort,
     @Inject(AppLoggerService) private readonly logger: AppLoggerService,
   ) {}
 
@@ -78,7 +78,7 @@ export class ImportsController {
     @CurrentPrincipal() principal: AuthenticatedPrincipal,
     @Headers('idempotency-key') rawIdempotencyKey: string | undefined,
   ): Promise<void> {
-    const decision = this.rateLimiter.consume(principal.clientId);
+    const decision = await this.rateLimiter.consume(principal.clientId);
     res.setHeader('X-RateLimit-Limit', String(decision.limit));
     res.setHeader('X-RateLimit-Remaining', String(decision.remaining));
 
@@ -169,7 +169,7 @@ export class ImportsController {
   ): Promise<void> {
     const jobId = parseJobId(rawId);
     // Verify job exists and belongs to the authenticated client (404 otherwise).
-    await this.lifecycle.getStatus(jobId, principal.clientId);
+    const job = await this.lifecycle.getStatus(jobId, principal.clientId);
 
     const format = (rawFormat ?? 'json').toLowerCase();
     if (format !== 'json' && format !== 'csv') {
@@ -234,6 +234,9 @@ export class ImportsController {
       correlationId,
     });
 
-    res.status(200).json(page);
+    res.status(200).json({
+      ...page,
+      fileName: job.fileName,
+    });
   }
 }

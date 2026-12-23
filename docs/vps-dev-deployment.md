@@ -36,6 +36,8 @@ Terraform is provider-agnostic and does not provision the VPS itself (§10.4). P
 ## 2. Network & Caddy TLS Routing
 
 - `bind_ip = "127.0.0.1"` keeps PostgreSQL (`5432`), RabbitMQ (`5672` / `15672`), and SeaweedFS (`8333`) bound strictly to loopback.
+- SeaweedFS is pinned to `chrislusf/seaweedfs:4.59` and starts fail-closed with `/etc/seaweedfs/s3.json` identities (`import-service` read/write/delete/list and optional dedicated `processing-service` read/list). Never commit credentials; inject via `TF_VAR_s3_*`.
+- **Internal TLS (P7-14)**: Set `enable_internal_tls = true` and `internal_tls_cert_dir = "/etc/bankrec/tls"` (host directory provisioned out-of-band with private CA `ca.crt` and service leaf certs/keys `postgres.{crt,key}`, `rabbitmq.{crt,key}`, `seaweedfs.{crt,key}`, `identity-service.{crt,key}`, `import-service.{crt,key}`, `processing-service.{crt,key}`, `chmod 600`) to enable verified TLS on every internal VPS hop (`POSTGRES_SSL=true`, `amqps://:5671`, `https://seaweedfs:8333`, `https://identity-service:3001`, `https://import-service:3002`, `https://processing-service:3003`, `NODE_EXTRA_CA_CERTS=/etc/bankrec/tls/ca.crt`, and Caddy upstream CA trust). Rotate certs by updating the host directory and restarting containers.
 - `enable_tls = true` starts `caddy:2-alpine` as the **only** container publishing public ports `80` and `443`:
   - `/oauth/*` → `identity-service:3001`
   - `/.well-known/*` → `identity-service:3001`
@@ -47,7 +49,7 @@ Terraform is provider-agnostic and does not provision the VPS itself (§10.4). P
 
 ## 3. Deploy & Migration Order (§10.7)
 
-Deployments run via `.github/workflows/deploy-dev.yml` on merges to `main` (or manually with `terraform -chdir=infra/terraform/envs/dev apply`):
+Deployments run via `.github/workflows/deploy-dev.yml` on merges to `main` (or manually with `terraform -chdir=infra/terraform/envs/dev init -backend-config="bucket=<tfstate-bucket>" -backend-config="region=ap-southeast-1"` followed by `apply`):
 
 1. Build and push `identity-service`, `import-service`, `processing-service`, and `migrate` to GHCR tagged with `${GITHUB_SHA}`.
 2. Bring up the network and backing stores (`postgres`, `rabbitmq`, `seaweedfs`) via targeted `terraform apply` for `infra/terraform/envs/dev`.

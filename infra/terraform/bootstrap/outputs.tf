@@ -13,12 +13,17 @@ output "github_oidc_provider_arn" {
   value       = aws_iam_openid_connect_provider.github.arn
 }
 
-output "github_plan_role_arn" {
-  description = "IAM role ARN assumed on pull requests for terraform plan."
-  value       = aws_iam_role.github_plan.arn
+output "github_plan_role_arns" {
+  description = "Map of trusted per-environment GitHub Actions OIDC plan role ARNs (P7-13)."
+  value       = { for k, v in aws_iam_role.github_plan : k => v.arn }
+}
+
+output "github_provision_role_arns" {
+  description = "Map of per-environment GitHub Actions OIDC Terraform provisioning role ARNs (P7-19)."
+  value       = { for k, v in aws_iam_role.github_provision : k => v.arn }
 }
 
 output "github_deploy_role_arns" {
-  description = "Map of per-environment GitHub Actions OIDC deploy role ARNs."
+  description = "Map of per-environment GitHub Actions OIDC application rollout role ARNs."
   value       = { for k, v in aws_iam_role.github_deploy : k => v.arn }
 }

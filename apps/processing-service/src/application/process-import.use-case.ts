@@ -2,7 +2,6 @@ import {
   ENVELOPE_VERSION,
   ROUTING_KEYS,
   commandMessageId,
-  resumeMessageId,
   type ProcessCompletedEnvelope,
   type ProcessFailedEnvelope,
   type ProcessProgressedEnvelope,
@@ -20,13 +19,17 @@ import type {
   ProcessingJobRepositoryPort,
 } from './ports/processing-job.repository.port.js';
 import { ProgressThrottle, computeEventSeq, isAtOrBeforeCheckpoint } from './progress-throttle.js';
+import { buildResumeCommand } from './resume-command.js';
 
 export type CommandDisposition = 'ACK' | 'NACK_REQUEUE';
+
+export const DEFAULT_BATCH_MAX_BYTES = 32 * 1024 * 1024; // 32 MiB per buffered batch (P7-15)
 
 export interface ProcessImportConfig {
   readonly batchSize: number;
   readonly leaseDurationMs: number;
   readonly progressIntervalMs?: number;
+  readonly batchMaxBytes?: number;
 }
 
 export interface ProcessExecutionContext {
@@ -62,8 +65,21 @@ function detectFileType(fileName: string): ImportFileType {
   return 'unknown';
 }
 
+function estimateRawRowBytes(rawData: Record<string, unknown>): number {
+  let bytes = 128;
+  for (const value of Object.values(rawData)) {
+    if (typeof value === 'string') {
+      bytes += Buffer.byteLength(value, 'utf8');
+    } else if (value !== null && value !== undefined) {
+      bytes += 16;
+    }
+  }
+  return bytes;
+}
+
 export class ProcessImportUseCase {
   private readonly progressThrottle: ProgressThrottle;
+  private readonly batchMaxBytes: number;
 
   constructor(
     private readonly jobRepo: ProcessingJobRepositoryPort,
@@ -75,6 +91,7 @@ export class ProcessImportUseCase {
     private readonly metrics?: ProcessingMetricsPort,
   ) {
     this.progressThrottle = new ProgressThrottle(config.progressIntervalMs ?? 1000);
+    this.batchMaxBytes = config.batchMaxBytes ?? DEFAULT_BATCH_MAX_BYTES;
   }
 
   async execute(
@@ -90,6 +107,20 @@ export class ProcessImportUseCase {
       commandMessageId: envelope.messageId,
     });
 
+    if (attempt < upserted.attempt) {
+      this.logger?.info(
+        {
+          event: 'stale_attempt_command_ignored',
+          jobId,
+          commandAttempt: attempt,
+          currentAttempt: upserted.attempt,
+          status: upserted.status,
+        },
+        'Stale command from an older attempt ignored and acked',
+      );
+      return 'ACK';
+    }
+
     if (this.isTerminalForAttempt(upserted, attempt)) {
       await this.reemitTerminal(upserted, envelope);
       this.logger?.info(
@@ -103,12 +134,13 @@ export class ProcessImportUseCase {
       jobId,
       workerId: context.workerId,
       leaseDurationMs: this.config.leaseDurationMs,
+      attempt,
     });
 
     if (!leased) {
       this.logger?.info(
         { event: 'job_locked_by_other_worker', jobId, attempt },
-        'Job is currently locked by another live worker; acking duplicate command',
+        'Job lease is held; acknowledging duplicate delivery protected by lease recovery',
       );
       return 'ACK';
     }
@@ -123,10 +155,12 @@ export class ProcessImportUseCase {
 
     let pendingValid: ValidatedTransaction[] = [];
     let pendingErrors: RowErrorRecord[] = [];
+    let pendingBatchBytes = 0;
     let lastBufferedSheetNo = checkpointSheetNo;
     let lastBufferedRowNo = checkpointRowNo;
 
     let sourceStream: Awaited<ReturnType<ObjectReaderPort['getObjectStream']>> | null = null;
+    const heartbeat = this.startLeaseHeartbeat(jobId, context.workerId, attempt);
 
     try {
       if (context.shouldStop()) {
@@ -163,8 +197,12 @@ export class ProcessImportUseCase {
 
         lastBufferedSheetNo = rawRow.sheetNo;
         lastBufferedRowNo = rawRow.rowNo;
+        pendingBatchBytes += estimateRawRowBytes(rawRow.rawData);
 
-        if (pendingValid.length + pendingErrors.length >= this.config.batchSize) {
+        if (
+          pendingValid.length + pendingErrors.length >= this.config.batchSize ||
+          pendingBatchBytes >= this.batchMaxBytes
+        ) {
           const batchValidCount = pendingValid.length;
           const batchErrorCount = pendingErrors.length;
           const batchStartedAt = performance.now();
@@ -190,6 +228,7 @@ export class ProcessImportUseCase {
           invalidRowsTotal = result.invalidRows;
           pendingValid = [];
           pendingErrors = [];
+          pendingBatchBytes = 0;
 
           if (this.progressThrottle.shouldEmit(jobId)) {
             const seq = computeEventSeq(attempt, validRowsTotal + invalidRowsTotal, false);
@@ -275,6 +314,7 @@ export class ProcessImportUseCase {
       const completed = await this.jobRepo.completeJob({
         jobId,
         workerId: context.workerId,
+        attempt,
         status: finalStatus,
         envelope: completedEnvelope,
       });
@@ -332,6 +372,7 @@ export class ProcessImportUseCase {
         await this.jobRepo.failJob({
           jobId,
           workerId: context.workerId,
+          attempt,
           failureReason: err.code,
           envelope: failedEnvelope,
         });
@@ -352,6 +393,16 @@ export class ProcessImportUseCase {
         return 'ACK';
       }
 
+      if (context.shouldStop()) {
+        await this.enqueueShutdownResume(
+          envelope,
+          context.workerId,
+          checkpointSheetNo,
+          checkpointRowNo,
+        );
+        return 'ACK';
+      }
+
       const safeErr = sanitizeErrorForLog(err);
       this.logger?.error(
         {
@@ -365,11 +416,45 @@ export class ProcessImportUseCase {
       await this.jobRepo.releaseLease({ jobId, workerId: context.workerId }).catch(() => undefined);
       return 'NACK_REQUEUE';
     } finally {
+      clearInterval(heartbeat);
       this.progressThrottle.clear(jobId);
       if (sourceStream && !sourceStream.destroyed) {
         sourceStream.destroy();
       }
     }
+  }
+
+  private startLeaseHeartbeat(jobId: string, workerId: string, attempt: number): NodeJS.Timeout {
+    const leaseDurationMs = this.config.leaseDurationMs;
+    let renewing = false;
+    // A download or workbook preflight can outlast a lease before the next batch renews it.
+    const timer = setInterval(
+      () => {
+        if (renewing) {
+          return;
+        }
+        renewing = true;
+        void this.jobRepo
+          .renewLease({ jobId, workerId, leaseDurationMs, attempt })
+          .then((owned) => {
+            if (!owned) {
+              clearInterval(timer);
+            }
+          })
+          .catch((error: unknown) => {
+            this.logger?.warn(
+              { event: 'lease_heartbeat_failed', jobId, workerId, ...sanitizeErrorForLog(error) },
+              'Failed renewing the processing lease',
+            );
+          })
+          .finally(() => {
+            renewing = false;
+          });
+      },
+      Math.max(1, Math.floor(leaseDurationMs / 3)),
+    );
+    timer.unref();
+    return timer;
   }
 
   private isTerminalForAttempt(job: ProcessingJobRecord, incomingAttempt: number): boolean {
@@ -444,34 +529,24 @@ export class ProcessImportUseCase {
     lastSheetNo: number,
     lastRowNo: number,
   ): Promise<void> {
-    const { jobId, fileName, storageKey, attempt } = envelope.payload;
-    const resumeEnvelope: ProcessRequestedEnvelope = {
-      messageId: resumeMessageId(jobId, attempt, lastSheetNo, lastRowNo),
-      type: ROUTING_KEYS.PROCESS_REQUESTED,
-      version: ENVELOPE_VERSION,
-      correlationId: jobId,
-      causationId: envelope.messageId,
-      seq: computeEventSeq(attempt, lastRowNo, false),
-      occurredAt: new Date().toISOString(),
-      payload: {
-        jobId,
-        fileName,
-        storageKey,
-        attempt,
-        resume: true,
-      },
-    };
+    const resumeEnvelope = buildResumeCommand({
+      ...envelope.payload,
+      commandMessageId: envelope.messageId,
+      lastSheetNo,
+      lastRowNo,
+    });
 
     const released = await this.jobRepo.releaseLeaseAndEnqueueResume({
-      jobId,
+      jobId: envelope.payload.jobId,
       workerId,
+      attempt: envelope.payload.attempt,
       envelope: resumeEnvelope,
     });
 
     this.logger?.info(
       {
         event: 'job_graceful_shutdown_resume_enqueued',
-        jobId,
+        jobId: envelope.payload.jobId,
         workerId,
         lastSheetNo,
         lastRowNo,

@@ -6,6 +6,7 @@ export interface RawCell {
   readonly kind: CellKind;
   readonly value: string | number | Date | null | undefined;
   readonly rawText: string;
+  readonly date1904?: boolean;
 }
 
 export interface RawRowCells {

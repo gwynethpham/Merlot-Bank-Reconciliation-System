@@ -21,6 +21,19 @@ locals {
       aws_ecs   = true
     }
   }
+
+  aws_envs = {
+    staging = {
+      plan_sub      = "repo:${var.github_repository}:environment:staging-plan"
+      provision_sub = "repo:${var.github_repository}:environment:staging-provision"
+      state_key     = "staging/terraform.tfstate"
+    }
+    production = {
+      plan_sub      = "repo:${var.github_repository}:environment:production-plan"
+      provision_sub = "repo:${var.github_repository}:environment:production-provision"
+      state_key     = "production/terraform.tfstate"
+    }
+  }
 }
 
 # --- KMS CMK for Terraform State Bucket (§10.6) ------------------------------
@@ -153,11 +166,15 @@ resource "aws_iam_openid_connect_provider" "github" {
   thumbprint_list = var.github_oidc_thumbprints
 }
 
-# --- Read-Only Pull Request Plan Role (§10.6, §10.7) -------------------------
+# --- Trusted Per-Environment Terraform Plan Roles (P7-13, §10.6, §10.7) ------
+# Untrusted PRs run credentialless validation only. Credentialed plans require
+# a protected GitHub Environment (<env>-plan) and are strictly scoped to one env.
 
 data "aws_iam_policy_document" "github_plan_assume" {
+  for_each = local.aws_envs
+
   statement {
-    sid     = "GitHubPullRequestOidc"
+    sid     = "GitHubTrustedPlanEnvOidc"
     effect  = "Allow"
     actions = ["sts:AssumeRoleWithWebIdentity"]
 
@@ -175,48 +192,50 @@ data "aws_iam_policy_document" "github_plan_assume" {
     condition {
       test     = "StringEquals"
       variable = "token.actions.githubusercontent.com:sub"
-      values   = ["repo:${var.github_repository}:pull_request"]
+      values   = [each.value.plan_sub]
     }
   }
 }
 
 resource "aws_iam_role" "github_plan" {
-  name                 = "bankrec-github-terraform-plan"
-  assume_role_policy   = data.aws_iam_policy_document.github_plan_assume.json
+  for_each             = local.aws_envs
+  name                 = "bankrec-github-plan-${each.key}"
+  assume_role_policy   = data.aws_iam_policy_document.github_plan_assume[each.key].json
   max_session_duration = 3600
 }
 
-resource "aws_iam_role_policy_attachment" "github_plan_readonly" {
-  role       = aws_iam_role.github_plan.name
-  policy_arn = "arn:aws:iam::aws:policy/ReadOnlyAccess"
-}
-
 data "aws_iam_policy_document" "github_plan_state_lock" {
+  for_each = local.aws_envs
+
   statement {
-    sid    = "ReadStateAndWriteLockfile"
+    sid       = "ListEnvStatePrefixOnly"
+    effect    = "Allow"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.tfstate.arn]
+
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["${each.key}/*"]
+    }
+  }
+
+  statement {
+    sid       = "ReadEnvStateObjectOnly"
+    effect    = "Allow"
+    actions   = ["s3:GetObject"]
+    resources = ["${aws_s3_bucket.tfstate.arn}/${each.value.state_key}"]
+  }
+
+  statement {
+    sid    = "ManageEnvStateLockfileOnly"
     effect = "Allow"
     actions = [
       "s3:GetObject",
       "s3:PutObject",
       "s3:DeleteObject",
     ]
-    resources = [
-      "${aws_s3_bucket.tfstate.arn}/*.tflock",
-    ]
-  }
-
-  statement {
-    sid       = "ReadTerraformStateObjects"
-    effect    = "Allow"
-    actions   = ["s3:GetObject"]
-    resources = ["${aws_s3_bucket.tfstate.arn}/*/terraform.tfstate"]
-  }
-
-  statement {
-    sid       = "ListStateBucket"
-    effect    = "Allow"
-    actions   = ["s3:ListBucket"]
-    resources = [aws_s3_bucket.tfstate.arn]
+    resources = ["${aws_s3_bucket.tfstate.arn}/${each.value.state_key}.tflock"]
   }
 
   statement {
@@ -226,15 +245,252 @@ data "aws_iam_policy_document" "github_plan_state_lock" {
       "kms:Decrypt",
       "kms:Encrypt",
       "kms:GenerateDataKey",
+      "kms:DescribeKey",
     ]
     resources = [aws_kms_key.tfstate.arn]
   }
 }
 
 resource "aws_iam_role_policy" "github_plan_state_lock" {
-  name   = "bankrec-github-plan-state-lock"
-  role   = aws_iam_role.github_plan.id
-  policy = data.aws_iam_policy_document.github_plan_state_lock.json
+  for_each = local.aws_envs
+  name     = "bankrec-plan-${each.key}-tfstate"
+  role     = aws_iam_role.github_plan[each.key].id
+  policy   = data.aws_iam_policy_document.github_plan_state_lock[each.key].json
+}
+
+# Scoped read-only metadata refresh for Terraform plan (replaces broad ReadOnlyAccess, P7-13).
+# Deliberately excludes secretsmanager:GetSecretValue and s3:GetObject on application buckets.
+data "aws_iam_policy_document" "github_plan_describe" {
+  for_each = local.aws_envs
+
+  # trivy:ignore:AVD-AWS-0057 AWS Describe/List/Get metadata actions for Terraform refresh do not support per-resource ARNs.
+  statement {
+    sid    = "TerraformRefreshMetadataReadOnly"
+    effect = "Allow"
+    actions = [
+      "application-autoscaling:Describe*",
+      "cloudwatch:Describe*",
+      "cloudwatch:List*",
+      "ec2:Describe*",
+      "ecr:Describe*",
+      "ecr:GetLifecyclePolicy",
+      "ecr:ListTagsForResource",
+      "ecs:Describe*",
+      "ecs:List*",
+      "cloudfront:Get*",
+      "cloudfront:List*",
+      "elasticloadbalancing:Describe*",
+      "iam:GetPolicy",
+      "iam:GetPolicyVersion",
+      "iam:GetRole",
+      "iam:GetRolePolicy",
+      "iam:ListAttachedRolePolicies",
+      "iam:ListRolePolicies",
+      "kms:DescribeKey",
+      "kms:GetKeyPolicy",
+      "kms:GetKeyRotationStatus",
+      "kms:ListAliases",
+      "kms:ListResourceTags",
+      "lambda:Get*",
+      "lambda:List*",
+      "logs:Describe*",
+      "logs:ListTagsForResource",
+      "mq:Describe*",
+      "mq:List*",
+      "rds:Describe*",
+      "rds:ListTagsForResource",
+      "s3:GetBucket*",
+      "s3:GetEncryptionConfiguration",
+      "s3:GetLifecycleConfiguration",
+      "s3:GetPublicAccessBlock",
+      "scheduler:GetSchedule",
+      "scheduler:List*",
+      "secretsmanager:DescribeSecret",
+      "servicediscovery:Get*",
+      "servicediscovery:List*",
+      "sns:GetTopicAttributes",
+      "sns:ListTagsForResource",
+      "sts:GetCallerIdentity",
+      "wafv2:Get*",
+      "wafv2:List*",
+    ]
+    resources = ["*"]
+  }
+}
+
+resource "aws_iam_role_policy" "github_plan_describe" {
+  for_each = local.aws_envs
+  name     = "bankrec-plan-${each.key}-describe"
+  role     = aws_iam_role.github_plan[each.key].id
+  policy   = data.aws_iam_policy_document.github_plan_describe[each.key].json
+}
+
+# --- Per-Environment Terraform Infrastructure Provisioning Roles (P7-19) -----
+# Separated from application rollout roles so infrastructure changes require
+# explicit <env>-provision environment authorization and optional permissions boundary.
+
+data "aws_iam_policy_document" "github_provision_assume" {
+  for_each = local.aws_envs
+
+  statement {
+    sid     = "GitHubProvisionEnvOidc"
+    effect  = "Allow"
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = [each.value.provision_sub]
+    }
+  }
+}
+
+resource "aws_iam_role" "github_provision" {
+  for_each             = local.aws_envs
+  name                 = "bankrec-github-provision-${each.key}"
+  assume_role_policy   = data.aws_iam_policy_document.github_provision_assume[each.key].json
+  permissions_boundary = var.provision_permissions_boundary_arn
+  max_session_duration = 3600
+}
+
+data "aws_iam_policy_document" "provision_state_access" {
+  for_each = local.aws_envs
+
+  statement {
+    sid       = "ListEnvStatePrefixOnly"
+    effect    = "Allow"
+    actions   = ["s3:ListBucket"]
+    resources = [aws_s3_bucket.tfstate.arn]
+
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["${each.key}/*"]
+    }
+  }
+
+  statement {
+    sid    = "ManageEnvStateOnly"
+    effect = "Allow"
+    actions = [
+      "s3:GetObject",
+      "s3:PutObject",
+      "s3:DeleteObject",
+    ]
+    resources = [
+      "${aws_s3_bucket.tfstate.arn}/${each.value.state_key}",
+      "${aws_s3_bucket.tfstate.arn}/${each.value.state_key}.tflock",
+    ]
+  }
+
+  statement {
+    sid    = "KmsForStateBucket"
+    effect = "Allow"
+    actions = [
+      "kms:Decrypt",
+      "kms:Encrypt",
+      "kms:GenerateDataKey",
+      "kms:DescribeKey",
+    ]
+    resources = [aws_kms_key.tfstate.arn]
+  }
+}
+
+resource "aws_iam_role_policy" "provision_state_access" {
+  for_each = local.aws_envs
+  name     = "bankrec-provision-${each.key}-tfstate"
+  role     = aws_iam_role.github_provision[each.key].id
+  policy   = data.aws_iam_policy_document.provision_state_access[each.key].json
+}
+
+# Scoped AWS infrastructure provisioning policy for aws_stack (P7-19, R-6).
+# Bound by var.provision_permissions_boundary_arn in production accounts.
+data "aws_iam_policy_document" "provision_aws_stack" {
+  for_each = local.aws_envs
+
+  # trivy:ignore:AVD-AWS-0057 Terraform AWS stack provisioning requires service-level lifecycle actions across VPC/ECS/RDS/MQ/ALB/CloudFront/WAF/Lambda/CW.
+  statement {
+    sid    = "ManageBankRecAwsStack"
+    effect = "Allow"
+    actions = [
+      "application-autoscaling:*",
+      "cloudfront:*",
+      "cloudwatch:*",
+      "ec2:*",
+      "ecr:*",
+      "ecs:*",
+      "elasticloadbalancing:*",
+      "kms:*",
+      "lambda:*",
+      "logs:*",
+      "mq:*",
+      "rds:*",
+      "s3:*",
+      "scheduler:*",
+      "secretsmanager:*",
+      "servicediscovery:*",
+      "sns:*",
+      "wafv2:*",
+    ]
+    resources = ["*"]
+  }
+
+  statement {
+    sid    = "ManageEnvBankRecIamRoles"
+    effect = "Allow"
+    actions = [
+      "iam:AttachRolePolicy",
+      "iam:CreateRole",
+      "iam:DeleteRole",
+      "iam:DeleteRolePolicy",
+      "iam:DetachRolePolicy",
+      "iam:GetRole",
+      "iam:GetRolePolicy",
+      "iam:ListAttachedRolePolicies",
+      "iam:ListInstanceProfilesForRole",
+      "iam:ListRolePolicies",
+      "iam:PassRole",
+      "iam:PutRolePolicy",
+      "iam:TagRole",
+      "iam:UntagRole",
+      "iam:UpdateAssumeRolePolicy",
+    ]
+    resources = [
+      "arn:aws:iam::${local.account_id}:role/${each.key}-bankrec-*",
+    ]
+  }
+
+  # CloudFront creates the AWSServiceRoleForCloudFrontVPCOrigin service-linked role on first VPC origin.
+  statement {
+    sid       = "CreateCloudFrontVpcOriginServiceLinkedRole"
+    effect    = "Allow"
+    actions   = ["iam:CreateServiceLinkedRole"]
+    resources = ["arn:aws:iam::${local.account_id}:role/aws-service-role/vpcorigin.cloudfront.amazonaws.com/*"]
+
+    condition {
+      test     = "StringEquals"
+      variable = "iam:AWSServiceName"
+      values   = ["vpcorigin.cloudfront.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "provision_aws_stack" {
+  for_each = local.aws_envs
+  name     = "bankrec-provision-${each.key}-aws-stack"
+  role     = aws_iam_role.github_provision[each.key].id
+  policy   = data.aws_iam_policy_document.provision_aws_stack[each.key].json
 }
 
 # --- Per-Environment GitHub Actions Deploy Roles (§10.6, §10.7) --------------
@@ -292,12 +548,18 @@ data "aws_iam_policy_document" "deploy_state_access" {
   statement {
     sid    = "ManageEnvStateOnly"
     effect = "Allow"
-    actions = [
+    # Staging & production rollout jobs only read Terraform outputs (`terraform init` + `output`);
+    # only the single-host dev VPS deploy job runs `terraform apply` (P7-19, R-6).
+    actions = each.value.aws_ecs ? [
+      "s3:GetObject",
+      ] : [
       "s3:GetObject",
       "s3:PutObject",
       "s3:DeleteObject",
     ]
-    resources = [
+    resources = each.value.aws_ecs ? [
+      "${aws_s3_bucket.tfstate.arn}/${each.value.state_key}",
+      ] : [
       "${aws_s3_bucket.tfstate.arn}/${each.value.state_key}",
       "${aws_s3_bucket.tfstate.arn}/${each.value.state_key}.tflock",
     ]
@@ -306,7 +568,10 @@ data "aws_iam_policy_document" "deploy_state_access" {
   statement {
     sid    = "KmsForStateBucket"
     effect = "Allow"
-    actions = [
+    actions = each.value.aws_ecs ? [
+      "kms:Decrypt",
+      "kms:DescribeKey",
+      ] : [
       "kms:Decrypt",
       "kms:Encrypt",
       "kms:GenerateDataKey",
@@ -354,13 +619,23 @@ data "aws_iam_policy_document" "aws_env_rollout" {
     ]
   }
 
+  # trivy:ignore:AVD-AWS-0057 ecs:RegisterTaskDefinition and ecs:DescribeTaskDefinition do not support resource-level ARNs in AWS IAM (R-6).
+  statement {
+    sid    = "EcsTaskDefinitionLifecycle"
+    effect = "Allow"
+    actions = [
+      "ecs:DescribeTaskDefinition",
+      "ecs:RegisterTaskDefinition",
+    ]
+    resources = ["*"]
+  }
+
   statement {
     sid    = "EcsServiceAndMigrationRollout"
     effect = "Allow"
     actions = [
       "ecs:DescribeClusters",
       "ecs:DescribeServices",
-      "ecs:DescribeTaskDefinition",
       "ecs:DescribeTasks",
       "ecs:ListTasks",
       "ecs:RunTask",

@@ -1,0 +1,107 @@
+{
+  "schema_version": "1.2",
+  "feature": "p2-processing-service",
+  "title": "Phase 2 — Processing Service (P2-01..P2-09)",
+  "mode": "auto",
+  "mode_escalated": "",
+  "publish_authorized": true,
+  "status": "completed",
+  "blocked_reason": "",
+  "current_stage": "done",
+  "created_at": "2026-12-23T00:09:00+07:00",
+  "updated_at": "2026-12-23T00:58:00+07:00",
+  "source": {
+    "type": "clickup",
+    "id": "1100320000234977",
+    "url": "https://app.clickup.com/1100320000031059/v/l/li/1100320000234977",
+    "tasks": [
+      { "code": "P2-01", "id": "z8qgvcru17", "commit": "3fa14fe", "checklist_id": "91f1e9ca-817e-41b1-9c3b-40861326348f", "comment_id": "1100320000405272" },
+      { "code": "P2-02", "id": "z8qgvcru18", "commit": "3e5a04f", "checklist_id": "1d46fd39-c14f-475c-be3f-82ead3c7c184", "comment_id": "1100320000405274" },
+      { "code": "P2-03", "id": "z8qgvcru19", "commit": "bfd94c4", "checklist_id": "5305da4e-5302-4a9e-8a26-94c956dcbd0a", "comment_id": "1100320000405275" },
+      { "code": "P2-04", "id": "z8qgvcru1a", "commit": "3fd20bb", "checklist_id": "323444f9-1129-4ee4-af7c-ae4354e3e8b8", "comment_id": "1100320000405277" },
+      { "code": "P2-05", "id": "z8qgvcru1b", "commit": "9f70a4f", "checklist_id": "597d40d3-3af8-44d5-92fb-a504af375949", "comment_id": "1100320000405278" },
+      { "code": "P2-06", "id": "z8qgvcru1c", "commit": "aec116d", "checklist_id": "35e68d50-3b66-4b85-a2d8-fa44257895ea", "comment_id": "1100320000405279" },
+      { "code": "P2-07", "id": "z8qgvcru1d", "commit": "dac45fc", "checklist_id": "b797a6c2-fe9a-438a-8421-c64ed7cc04a6", "comment_id": "1100320000405281" },
+      { "code": "P2-08", "id": "z8qgvcru1e", "commit": "44610b2", "checklist_id": "67ce8821-55a0-4744-9bba-a80d3e2cbd88", "comment_id": "1100320000405282" },
+      { "code": "P2-09", "id": "z8qgvcru1f", "commit": "cf1aec8", "checklist_id": "54228703-40a9-4d2a-ad48-4cc90077188a", "comment_id": "1100320000405283" }
+    ]
+  },
+  "git": {
+    "base_commit": "c3d30ae17284a31e909d7268bd1f9b848a881c77",
+    "branch": "feat/p2-processing-service",
+    "head_commit": "44610b2dd2d5d02e495e88d4f84a01024ca933e6",
+    "pr_url": ""
+  },
+  "preflight": {
+    "dirty_files": ["CLAUDE.md", "history/"]
+  },
+  "commands": {
+    "build": "pnpm build",
+    "typecheck": "pnpm typecheck",
+    "lint": "pnpm lint",
+    "test": "pnpm test --runInBand",
+    "test_targeted": "pnpm test --runInBand apps/processing-service tests/p2-processing",
+    "e2e": ""
+  },
+  "baseline": {
+    "captured_at": "2026-12-23T00:10:00+07:00",
+    "results": {
+      "build": { "exit_code": 0, "errors": 0, "log": "logs/baseline-build.log" },
+      "typecheck": { "exit_code": 0, "errors": 0, "log": "logs/baseline-typecheck.log" },
+      "lint": { "exit_code": 0, "errors": 0, "log": "logs/baseline-lint.log" },
+      "test": { "exit_code": 0, "passed": 24, "failed": 0, "suites": 11, "log": "logs/baseline-test.log" }
+    },
+    "preexisting_failures": [],
+    "not_run": []
+  },
+  "assumptions": [
+    { "id": "A-1", "text": "INTERNAL_API_TOKEN with fallback to INTERNAL_TOKEN", "impact": "low", "decided_by": "auto" },
+    { "id": "A-2", "text": "Monotonic seq = attempt * 1e12 + (validRows + invalidRows) (+1 terminal)", "impact": "low", "decided_by": "auto" },
+    { "id": "A-3", "text": "Pure-TS ZIP CD + O(1)-RAM DEFLATE inflated byte guard with 500 MiB / 1000 entries defaults", "impact": "low", "decided_by": "auto" },
+    { "id": "A-4", "text": "Base64url JSON keyset cursor {sheetNo, rowNo}; default limit 100, max 1000", "impact": "low", "decided_by": "auto" },
+    { "id": "A-5", "text": "9 Conventional Commits on feat/p2-processing-service + 9 ClickUp task reports", "impact": "low", "decided_by": "auto" }
+  ],
+  "budgets": {
+    "build_heal_per_task": 3,
+    "test_heal_per_run": 3,
+    "review_remediation_cycles": 2,
+    "build_reentries": 4
+  },
+  "counters": {
+    "build_heal_attempts": 1,
+    "test_heal_attempts": 2,
+    "review_remediation_cycles": 1,
+    "build_reentries": 1
+  },
+  "findings": [
+    { "id": "R-1", "severity": "HIGH", "confidence": "CONFIRMED", "source": "code-review", "location": "apps/processing-service/src/infrastructure/parsers/csv.parser.ts:90", "status": "fixed", "cycle": 1 },
+    { "id": "R-2", "severity": "HIGH", "confidence": "CONFIRMED", "source": "code-review", "location": "libs/common/src/outbox/outbox-relay.ts:139", "status": "fixed", "cycle": 1 },
+    { "id": "R-3", "severity": "HIGH", "confidence": "CONFIRMED", "source": "code-review", "location": "apps/processing-service/src/interface/http/internal-errors.controller.ts:68", "status": "fixed", "cycle": 1 },
+    { "id": "R-4", "severity": "HIGH", "confidence": "CONFIRMED", "source": "code-review", "location": "apps/processing-service/src/interface/shutdown.ts:24", "status": "fixed", "cycle": 1 },
+    { "id": "R-5", "severity": "HIGH", "confidence": "CONFIRMED", "source": "security-review", "location": "apps/processing-service/src/infrastructure/parsers/file-type.ts:383", "status": "fixed", "cycle": 1 },
+    { "id": "R-6", "severity": "HIGH", "confidence": "CONFIRMED", "source": "security-review", "location": "apps/processing-service/src/application/process-import.use-case.ts:302", "status": "fixed", "cycle": 1 },
+    { "id": "R-7", "severity": "MEDIUM", "confidence": "CONFIRMED", "source": "code-review", "location": "apps/processing-service/src/infrastructure/parsers/file-type.ts:136", "status": "fixed", "cycle": 1 },
+    { "id": "R-8", "severity": "MEDIUM", "confidence": "CONFIRMED", "source": "code-review", "location": "tests/p2-processing/messaging-outbox.integration.spec.ts:75", "status": "fixed", "cycle": 1 },
+    { "id": "R-9", "severity": "MEDIUM", "confidence": "CONFIRMED", "source": "code-review", "location": "apps/processing-service/src/infrastructure/postgres/processing-job.repository.ts:260", "status": "fixed", "cycle": 1 },
+    { "id": "R-10", "severity": "MEDIUM", "confidence": "CONFIRMED", "source": "code-review", "location": "apps/processing-service/src/interface/consumers/process-command.consumer.ts:19", "status": "fixed", "cycle": 1 },
+    { "id": "R-11", "severity": "LOW", "confidence": "CONFIRMED", "source": "security-review", "location": "apps/processing-service/src/interface/http/internal-token.guard.ts:28", "status": "fixed", "cycle": 1 },
+    { "id": "R-12", "severity": "LOW", "confidence": "CONFIRMED", "source": "code-review", "location": "apps/processing-service/src/domain/date.ts:73", "status": "fixed", "cycle": 1 }
+  ],
+  "stages": {
+    "baseline": { "status": "done" },
+    "spec": { "status": "done", "artifact": "spec.md", "ac_count": 21, "lint_passed": true },
+    "plan": { "status": "done", "artifact": "execution-plan.md", "task_count": 9, "wave_count": 4, "ac_traceability_ok": true },
+    "build": { "status": "done", "artifact": "build-log.md", "scope_check_ok": true, "suppression_hits_unjustified": 0 },
+    "test": { "status": "done", "artifact": "test-report.md", "verdict": "PASS", "fingerprint": "9ded0d04ddfd9489d3c258654aa8ac245ae64edf", "new_failures_vs_baseline": 0 },
+    "review": { "status": "done", "artifact": "review-report.md", "verdict": "APPROVED", "fingerprint": "9ded0d04ddfd9489d3c258654aa8ac245ae64edf", "reviewer": "subagent", "security_review_ran": true },
+    "verify": { "status": "done", "artifact": "verify-report.md" },
+    "ship": { "status": "done", "artifact": "ship-summary.md", "delivery_state": "local-ready" },
+    "ticket_report": { "status": "done", "artifact": "ticket-report-p2-01.md..p2-09.md", "task_id": "1100320000234977", "posted_at": "2026-12-23T00:57:17+07:00", "error": "" }
+  },
+  "verification": {
+    "status": "VERIFIED",
+    "fingerprint": "9ded0d04ddfd9489d3c258654aa8ac245ae64edf",
+    "head_commit": "44610b2dd2d5d02e495e88d4f84a01024ca933e6",
+    "verified_at": "2026-12-23T00:53:04+07:00"
+  }
+}

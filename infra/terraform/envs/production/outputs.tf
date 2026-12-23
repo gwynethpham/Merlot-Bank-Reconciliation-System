@@ -1,5 +1,20 @@
+output "api_base_url" {
+  description = "Production public HTTPS API base URL (CloudFront default domain or custom_domain)."
+  value       = module.stack.api_base_url
+}
+
+output "cloudfront_domain_name" {
+  description = "Production AWS-generated CloudFront domain (point an optional custom-domain CNAME here)."
+  value       = module.stack.cloudfront_domain_name
+}
+
+output "cloudfront_distribution_id" {
+  description = "Production CloudFront distribution ID."
+  value       = module.stack.cloudfront_distribution_id
+}
+
 output "alb_dns_name" {
-  description = "Production ALB DNS name."
+  description = "Production internal ALB DNS name (VPC-only CloudFront VPC origin)."
   value       = module.stack.alb_dns_name
 }
 

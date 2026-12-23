@@ -28,31 +28,39 @@ module "data" {
 module "app" {
   source = "../aws_app"
 
-  env_name                     = var.env_name
-  region                       = var.region
-  image_tag                    = var.image_tag
-  vpc_id                       = module.network.vpc_id
-  public_subnet_ids            = module.network.public_subnet_ids
-  app_subnet_ids               = module.network.app_subnet_ids
-  alb_security_group_id        = module.network.security_group_ids.alb
-  identity_security_group_id   = module.network.security_group_ids.identity
-  import_security_group_id     = module.network.security_group_ids.import
-  processing_security_group_id = module.network.security_group_ids.processing
-  acm_certificate_arn          = var.acm_certificate_arn
-  alb_idle_timeout             = var.alb_idle_timeout
-  db_address                   = module.data.db_address
-  db_port                      = module.data.db_port
-  db_master_user_secret_arn    = module.data.db_master_user_secret_arn
-  db_role_secret_arns          = module.data.db_role_secret_arns
-  mq_secret_arn                = module.data.mq_secret_arn
-  jwt_secret_arn               = module.data.jwt_secret_arn
-  internal_token_secret_arn    = module.data.internal_token_secret_arn
-  imports_bucket_name          = module.data.imports_bucket_name
-  imports_bucket_arn           = module.data.imports_bucket_arn
-  kms_key_arn                  = module.data.kms_key_arn
-  processing_min               = var.processing_min
-  processing_max               = var.processing_max
-  enable_waf                   = var.enable_waf
+  providers = {
+    aws           = aws
+    aws.us_east_1 = aws.us_east_1
+  }
+
+  env_name                       = var.env_name
+  region                         = var.region
+  image_tag                      = var.image_tag
+  vpc_id                         = module.network.vpc_id
+  app_subnet_ids                 = module.network.app_subnet_ids
+  alb_security_group_id          = module.network.security_group_ids.alb
+  identity_security_group_id     = module.network.security_group_ids.identity
+  import_security_group_id       = module.network.security_group_ids.import
+  processing_security_group_id   = module.network.security_group_ids.processing
+  custom_domain                  = var.custom_domain
+  custom_domain_certificate_arn  = var.custom_domain_certificate_arn
+  cloudfront_origin_read_timeout = var.cloudfront_origin_read_timeout
+  alb_idle_timeout               = var.alb_idle_timeout
+  db_address                     = module.data.db_address
+  db_port                        = module.data.db_port
+  db_master_user_secret_arn      = module.data.db_master_user_secret_arn
+  db_role_secret_arns            = module.data.db_role_secret_arns
+  mq_secret_arn                  = module.data.mq_secret_arn
+  jwt_secret_arn                 = module.data.jwt_secret_arn
+  internal_token_secret_arn      = module.data.internal_token_secret_arn
+  imports_bucket_name            = module.data.imports_bucket_name
+  imports_bucket_arn             = module.data.imports_bucket_arn
+  kms_key_arn                    = module.data.kms_key_arn
+  processing_min                 = var.processing_min
+  processing_max                 = var.processing_max
+  enable_waf                     = var.enable_waf
+  service_connect_tls_pca_arn    = var.service_connect_tls_pca_arn
+  service_connect_tls_role_arn   = var.service_connect_tls_role_arn
 }
 
 module "queue_metrics" {

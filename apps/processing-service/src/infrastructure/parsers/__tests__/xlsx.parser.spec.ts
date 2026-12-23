@@ -124,6 +124,61 @@ describe('P2-03 XLSX Streaming Parser, Magic Bytes & Zip-Bomb Guard', () => {
     expect(rows[2]?.cells.amount.kind).toBe('number');
   });
 
+  it('AC-4: rejects an XLSX with a missing later header before yielding rows', async () => {
+    const workbook = new ExcelJS.Workbook();
+    const validSheet = workbook.addWorksheet('Transactions');
+    validSheet.addRow(['date', 'content', 'amount', 'type']);
+    validSheet.addRow(['21/03/2020 10:20:11', 'Deposit', 100000, 'Deposit']);
+    workbook.addWorksheet('Missing type').addRow(['date', 'content', 'amount']);
+
+    const buffer = Buffer.from(await workbook.xlsx.writeBuffer());
+    const rows = new XlsxFileParser().parse({ kind: 'buffer', buffer })[Symbol.asyncIterator]();
+
+    try {
+      await expect(rows.next()).rejects.toMatchObject({ code: 'INVALID_HEADER' });
+    } finally {
+      await rows.return?.();
+    }
+  });
+
+  it('AC-4: skips blank and header-only XLSX sheets without renumbering other sheets', async () => {
+    const workbook = new ExcelJS.Workbook();
+    const firstSheet = workbook.addWorksheet('January');
+    firstSheet.addRow(['date', 'content', 'amount', 'type']);
+    firstSheet.addRow(['21/03/2020 10:20:11', 'January deposit', 100000, 'Deposit']);
+    workbook.addWorksheet('Blank');
+    workbook.addWorksheet('Header only').addRow(['date', 'content', 'amount', 'type']);
+    const lastDataSheet = workbook.addWorksheet('April');
+    lastDataSheet.addRow([' ', '', ' ', '']);
+    lastDataSheet.addRow([' Type ', 'amount', 'CONTENT', 'date', 'extra']);
+    lastDataSheet.addRow(['Withdraw', 50000, 'April withdrawal', '21/03/2020 10:20:11']);
+    workbook.addWorksheet('Last blank');
+
+    const buffer = Buffer.from(await workbook.xlsx.writeBuffer());
+    const rows: RawRow[] = [];
+    for await (const row of new XlsxFileParser().parse({
+      kind: 'stream',
+      stream: Readable.from([buffer]),
+    })) {
+      rows.push(row);
+    }
+
+    expect(rows.map((row) => [row.sheetNo, row.rowNo, row.rawData.content])).toEqual([
+      [1, 2, 'January deposit'],
+      [4, 3, 'April withdrawal'],
+    ]);
+    expect(rows.every((row) => validateRow(row).ok)).toBe(true);
+  });
+
+  it('AC-4: fails an entirely blank XLSX because the file contains no header', async () => {
+    const workbook = new ExcelJS.Workbook();
+    workbook.addWorksheet('Blank');
+    const buffer = Buffer.from(await workbook.xlsx.writeBuffer());
+    const rows = new XlsxFileParser().parse({ kind: 'buffer', buffer })[Symbol.asyncIterator]();
+
+    await expect(rows.next()).rejects.toMatchObject({ code: 'INVALID_HEADER' });
+  });
+
   it('AC-8: rejects legacy .xls OLE2 and non-supported binary files by magic bytes', async () => {
     const legacyXls = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0x00, 0x00]);
     expect(() => detectFileTypeFromBuffer(legacyXls)).toThrow(UnrecoverableFileError);
@@ -225,5 +280,148 @@ describe('P2-03 XLSX Streaming Parser, Magic Bytes & Zip-Bomb Guard', () => {
       name: 'UnrecoverableFileError',
       code: 'ZIP_BOMB_DETECTED',
     });
+  });
+
+  it('P7-05 AC-5: parses equivalent modern dates identically across 1900 and 1904 workbooks (native & numeric serials)', async () => {
+    const buildWorkbook = async (date1904: boolean, serial: number): Promise<Buffer> => {
+      const wb = new ExcelJS.Workbook();
+      wb.properties.date1904 = date1904;
+      const ws = wb.addWorksheet('Transactions');
+      ws.addRow(['date', 'content', 'amount', 'type']);
+      const nativeRow = ws.addRow([
+        new Date(Date.UTC(2026, 11, 23, 10, 30, 0)),
+        'Native date',
+        '100.000',
+        'Deposit',
+      ]);
+      nativeRow.getCell(1).numFmt = 'dd/mm/yyyy hh:mm:ss';
+      ws.addRow([serial, 'Unstyled serial', '200.000', 'Deposit']);
+      return Buffer.from(await wb.xlsx.writeBuffer());
+    };
+
+    const buf1900 = await buildWorkbook(false, 46379.4375);
+    const buf1904 = await buildWorkbook(true, 44917.4375);
+
+    const parseInstants = async (buffer: Buffer): Promise<string[]> => {
+      const parser = new XlsxFileParser();
+      const instants: string[] = [];
+      for await (const row of parser.parse({ kind: 'buffer', buffer })) {
+        const res = validateRow(row);
+        expect(res.ok).toBe(true);
+        if (res.ok) {
+          instants.push(res.transaction.occurredAtIso);
+        }
+      }
+      return instants;
+    };
+
+    const instants1900 = await parseInstants(buf1900);
+    const instants1904 = await parseInstants(buf1904);
+    expect(instants1900).toEqual(['2026-12-23T10:30:00+07:00', '2026-12-23T10:30:00+07:00']);
+    expect(instants1904).toEqual(instants1900);
+  });
+
+  it('P7-18 AC-18: loads workbook metadata once across many worksheets and scans only header rows during preflight', async () => {
+    const wb = new ExcelJS.Workbook();
+    for (let s = 1; s <= 6; s += 1) {
+      const ws = wb.addWorksheet(`Month_${s}`);
+      ws.addRow(['date', 'content', 'amount', 'type']);
+      for (let r = 1; r <= 20; r += 1) {
+        ws.addRow(['23/12/2026 09:00:00', `Unique text S${s}-R${r}`, '50.000', 'Deposit']);
+      }
+    }
+    const buffer = Buffer.from(await wb.xlsx.writeBuffer());
+    const parser = new XlsxFileParser();
+    const rows = [];
+    for await (const row of parser.parse({ kind: 'buffer', buffer })) {
+      rows.push(row);
+    }
+
+    expect(rows).toHaveLength(120);
+    expect(rows[0]?.sheetName).toBe('Month_1');
+    expect(rows[119]?.sheetName).toBe('Month_6');
+    expect(parser.getLastParseStats()).toEqual({
+      metadataLoads: 1,
+      preflightRowsScanned: 6,
+    });
+  });
+
+  it('R-7 & R-8: parses namespace-prefixed OOXML (<x:si>, <x:row>) and timezone-less ISO t="d" dates as Vietnam wall-clock time', async () => {
+    const workbookXml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<x:workbook xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">',
+      '  <x:sheets><x:sheet name="PrefixedSheet" sheetId="1" r:id="rId1"/></x:sheets>',
+      '</x:workbook>',
+    ].join('');
+    const relsXml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">',
+      '  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>',
+      '</Relationships>',
+    ].join('');
+    const sharedStringsXml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<x:sst xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="6" uniqueCount="6">',
+      '  <x:si><x:t>date</x:t></x:si>',
+      '  <x:si><x:t>content</x:t></x:si>',
+      '  <x:si><x:t>amount</x:t></x:si>',
+      '  <x:si><x:t>type</x:t></x:si>',
+      '  <x:si><x:t>Prefixed namespace payment</x:t></x:si>',
+      '  <x:si><x:t>Deposit</x:t></x:si>',
+      '</x:sst>',
+    ].join('');
+    const sheetXml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
+      '  <x:sheetData>',
+      '    <x:row r="1">',
+      '      <x:c r="A1" t="s"><x:v>0</x:v></x:c>',
+      '      <x:c r="B1" t="s"><x:v>1</x:v></x:c>',
+      '      <x:c r="C1" t="s"><x:v>2</x:v></x:c>',
+      '      <x:c r="D1" t="s"><x:v>3</x:v></x:c>',
+      '    </x:row>',
+      '    <x:row r="2">',
+      '      <x:c r="A2" t="d"><x:v>2026-12-23T10:30:00</x:v></x:c>',
+      '      <x:c r="B2" t="s"><x:v>4</x:v></x:c>',
+      '      <x:c r="C2"><x:v>150000</x:v></x:c>',
+      '      <x:c r="D2" t="s"><x:v>5</x:v></x:c>',
+      '    </x:row>',
+      '  </x:sheetData>',
+      '</x:worksheet>',
+    ].join('');
+
+    const zipEntries = [
+      { name: 'xl/workbook.xml', xml: workbookXml },
+      { name: 'xl/_rels/workbook.xml.rels', xml: relsXml },
+      { name: 'xl/sharedStrings.xml', xml: sharedStringsXml },
+      { name: 'xl/worksheets/sheet1.xml', xml: sheetXml },
+    ].map((e) => {
+      const payload = Buffer.from(e.xml, 'utf8');
+      return {
+        name: e.name,
+        declaredUncompressedSize: payload.length,
+        rawPayload: payload,
+        deflate: true,
+      };
+    });
+
+    const buffer = buildSyntheticZip(zipEntries);
+    const rows: RawRow[] = [];
+    for await (const row of new XlsxFileParser().parse({ kind: 'buffer', buffer })) {
+      rows.push(row);
+    }
+
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.sheetName).toBe('PrefixedSheet');
+    expect(rows[0]?.rowNo).toBe(2);
+    expect(rows[0]?.rawData.content).toBe('Prefixed namespace payment');
+
+    const validated = validateRow(rows[0]!);
+    expect(validated.ok).toBe(true);
+    if (validated.ok) {
+      expect(validated.transaction.occurredAtIso).toBe('2026-12-23T10:30:00+07:00');
+      expect(validated.transaction.amount).toBe(150000n);
+      expect(validated.transaction.type).toBe('DEPOSIT');
+    }
   });
 });

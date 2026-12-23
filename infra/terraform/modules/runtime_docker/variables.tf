@@ -103,9 +103,14 @@ variable "rabbitmq_conf_path" {
 }
 
 variable "seaweedfs_image" {
-  description = "SeaweedFS S3-compatible storage image."
+  description = "Pinned SeaweedFS S3-compatible storage image (P7-12; never :latest)."
   type        = string
-  default     = "chrislusf/seaweedfs:latest"
+  default     = "chrislusf/seaweedfs:4.59"
+
+  validation {
+    condition     = !endswith(var.seaweedfs_image, ":latest")
+    error_message = "seaweedfs_image must use a pinned version tag rather than :latest."
+  }
 }
 
 variable "s3_port" {
@@ -115,14 +120,38 @@ variable "s3_port" {
 }
 
 variable "s3_access_key" {
-  description = "S3 access key used by applications talking to SeaweedFS."
+  description = "S3 access key for import-service (read/write/delete/list on imports bucket)."
   type        = string
   sensitive   = true
+
+  validation {
+    condition     = length(trimspace(var.s3_access_key)) > 0
+    error_message = "s3_access_key must be non-empty so SeaweedFS starts fail-closed."
+  }
 }
 
 variable "s3_secret_key" {
-  description = "S3 secret key used by applications talking to SeaweedFS."
+  description = "S3 secret key for import-service."
   type        = string
+  sensitive   = true
+
+  validation {
+    condition     = length(trimspace(var.s3_secret_key)) > 0
+    error_message = "s3_secret_key must be non-empty so SeaweedFS starts fail-closed."
+  }
+}
+
+variable "s3_processing_access_key" {
+  description = "Optional dedicated read-only S3 access key for processing-service (defaults to s3_access_key)."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "s3_processing_secret_key" {
+  description = "Optional dedicated read-only S3 secret key for processing-service (defaults to s3_secret_key)."
+  type        = string
+  default     = ""
   sensitive   = true
 }
 
@@ -179,4 +208,17 @@ variable "caddy_image" {
   description = "Caddy reverse proxy image used when enable_tls is true."
   type        = string
   default     = "caddy:2-alpine"
+}
+
+variable "enable_internal_tls" {
+  description = "Enable verified TLS on internal Docker network links (VPS non-local deployments, P7-14)."
+  type        = bool
+  default     = false
+}
+
+variable "internal_tls_cert_dir" {
+  description = "Host directory containing private CA and service TLS certs mounted read-only when enable_internal_tls is true."
+  type        = string
+  default     = null
+  nullable    = true
 }

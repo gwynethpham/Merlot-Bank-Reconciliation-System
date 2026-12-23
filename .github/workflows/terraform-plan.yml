@@ -1,4 +1,4 @@
-name: Terraform Plan (PR)
+name: Terraform Plan (PR Validate & Trusted Plan)
 
 on:
   pull_request:
@@ -7,21 +7,36 @@ on:
       - develop
     paths:
       - 'infra/terraform/**'
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target AWS environment for trusted credentialed terraform plan'
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+      image_tag:
+        description: 'Image tag to evaluate in plan (defaults to commit SHA)'
+        required: false
+        type: string
 
 permissions:
   contents: read
-  id-token: write
-  pull-requests: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  # Untrusted pull requests run credentialless validation only (no AWS OIDC, P7-13).
   detect-changes:
     name: Detect Changed Terraform Environments
+    if: ${{ github.event_name == 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
     outputs:
       has_changes: ${{ steps.filter.outputs.has_changes }}
       envs: ${{ steps.filter.outputs.envs }}
@@ -42,10 +57,10 @@ jobs:
 
           ITEMS=()
           if echo "${CHANGED}" | grep -Eq '^infra/terraform/(modules/aws_|envs/staging/)'; then
-            ITEMS+=('{"env":"staging","acm_var":"STAGING_ACM_CERT_ARN"}')
+            ITEMS+=('{"env":"staging"}')
           fi
           if echo "${CHANGED}" | grep -Eq '^infra/terraform/(modules/aws_|envs/production/)'; then
-            ITEMS+=('{"env":"production","acm_var":"PRODUCTION_ACM_CERT_ARN"}')
+            ITEMS+=('{"env":"production"}')
           fi
 
           if [ "${#ITEMS[@]}" -eq 0 ]; then
@@ -57,12 +72,14 @@ jobs:
             echo "envs=${JSON}" >> "$GITHUB_OUTPUT"
           fi
 
-  plan:
-    name: Terraform Plan (${{ matrix.env }})
+  validate-pr:
+    name: Credentialless Terraform Validate (${{ matrix.env }})
     needs: detect-changes
-    if: ${{ vars.AWS_PLAN_ROLE_ARN != '' && needs.detect-changes.outputs.has_changes == 'true' }}
+    if: ${{ github.event_name == 'pull_request' && needs.detect-changes.outputs.has_changes == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
+    permissions:
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -71,10 +88,78 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Configure AWS credentials via GitHub OIDC
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.11.4
+          terraform_wrapper: false
+
+      - name: Format Check & Backendless Validate
+        env:
+          TARGET_ENV: ${{ matrix.env }}
+        run: |
+          terraform fmt -check -recursive infra/terraform
+          terraform -chdir="infra/terraform/envs/${TARGET_ENV}" init -backend=false -input=false
+          terraform -chdir="infra/terraform/envs/${TARGET_ENV}" validate
+
+  # Credentialed plans execute only from trusted manual dispatch under a protected
+  # environment (<env>-plan) with environment-scoped OIDC role and state access (P7-13).
+  trusted-plan:
+    name: Trusted Terraform Plan (${{ inputs.environment }})
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    environment: ${{ inputs.environment }}-plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve environment plan configuration
+        id: cfg
+        env:
+          TARGET_ENV: ${{ inputs.environment }}
+          INPUT_IMAGE_TAG: ${{ inputs.image_tag }}
+          DEFAULT_SHA: ${{ github.sha }}
+          STAGING_PLAN_ROLE: ${{ vars.AWS_STAGING_PLAN_ROLE_ARN }}
+          PRODUCTION_PLAN_ROLE: ${{ vars.AWS_PRODUCTION_PLAN_ROLE_ARN }}
+          STAGING_CUSTOM_DOMAIN: ${{ vars.STAGING_CUSTOM_DOMAIN }}
+          STAGING_CLOUDFRONT_CERT_ARN: ${{ vars.STAGING_CLOUDFRONT_CERT_ARN }}
+          PRODUCTION_CUSTOM_DOMAIN: ${{ vars.PRODUCTION_CUSTOM_DOMAIN }}
+          PRODUCTION_CLOUDFRONT_CERT_ARN: ${{ vars.PRODUCTION_CLOUDFRONT_CERT_ARN }}
+        run: |
+          TAG="${INPUT_IMAGE_TAG:-$DEFAULT_SHA}"
+          if [[ ! "${TAG}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "Invalid image_tag: must match ^[A-Za-z0-9._-]+$" >&2
+            exit 1
+          fi
+          if [ "${TARGET_ENV}" = "staging" ]; then
+            ROLE_ARN="${STAGING_PLAN_ROLE}"
+            CUSTOM_DOMAIN="${STAGING_CUSTOM_DOMAIN}"
+            CF_CERT_ARN="${STAGING_CLOUDFRONT_CERT_ARN}"
+          elif [ "${TARGET_ENV}" = "production" ]; then
+            ROLE_ARN="${PRODUCTION_PLAN_ROLE}"
+            CUSTOM_DOMAIN="${PRODUCTION_CUSTOM_DOMAIN}"
+            CF_CERT_ARN="${PRODUCTION_CLOUDFRONT_CERT_ARN}"
+          else
+            echo "Unsupported environment: ${TARGET_ENV}" >&2
+            exit 1
+          fi
+          if [ -z "${ROLE_ARN}" ]; then
+            echo "Missing plan role ARN variable for ${TARGET_ENV}" >&2
+            exit 1
+          fi
+          echo "role_arn=${ROLE_ARN}" >> "$GITHUB_OUTPUT"
+          echo "custom_domain=${CUSTOM_DOMAIN}" >> "$GITHUB_OUTPUT"
+          echo "cf_cert_arn=${CF_CERT_ARN}" >> "$GITHUB_OUTPUT"
+          echo "image_tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Configure AWS credentials via environment-scoped OIDC
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          role-to-assume: ${{ steps.cfg.outputs.role_arn }}
           aws-region: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
 
       - name: Setup Terraform
@@ -85,9 +170,18 @@ jobs:
 
       - name: Terraform Init & Plan
         env:
-          TARGET_ENV: ${{ matrix.env }}
-          TF_VAR_image_tag: ${{ github.sha }}
-          TF_VAR_acm_certificate_arn: ${{ vars[matrix.acm_var] }}
+          TARGET_ENV: ${{ inputs.environment }}
+          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+          TF_VAR_image_tag: ${{ steps.cfg.outputs.image_tag }}
+          TF_VAR_custom_domain: ${{ steps.cfg.outputs.custom_domain }}
+          TF_VAR_custom_domain_certificate_arn: ${{ steps.cfg.outputs.cf_cert_arn }}
         run: |
-          terraform -chdir="infra/terraform/envs/${TARGET_ENV}" init -input=false
+          if [ -z "${TF_STATE_BUCKET}" ]; then
+            echo "TF_STATE_BUCKET repository variable must be set" >&2
+            exit 1
+          fi
+          terraform -chdir="infra/terraform/envs/${TARGET_ENV}" init -input=false \
+            -backend-config="bucket=${TF_STATE_BUCKET}" \
+            -backend-config="region=${AWS_REGION}"
           terraform -chdir="infra/terraform/envs/${TARGET_ENV}" plan -input=false -no-color

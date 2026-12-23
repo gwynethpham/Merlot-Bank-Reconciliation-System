@@ -1,16 +1,31 @@
 output "alb_dns_name" {
-  description = "Public ALB DNS name."
-  value       = aws_lb.public.dns_name
+  description = "Internal ALB DNS name (resolvable only inside the VPC; CloudFront VPC origin target)."
+  value       = aws_lb.origin.dns_name
 }
 
 output "alb_arn" {
-  description = "Public ALB ARN."
-  value       = aws_lb.public.arn
+  description = "Internal ALB ARN."
+  value       = aws_lb.origin.arn
 }
 
 output "alb_arn_suffix" {
-  description = "Public ALB ARN suffix for CloudWatch ALB alarm dimensions."
-  value       = aws_lb.public.arn_suffix
+  description = "Internal ALB ARN suffix for CloudWatch ALB alarm dimensions."
+  value       = aws_lb.origin.arn_suffix
+}
+
+output "cloudfront_distribution_id" {
+  description = "CloudFront distribution ID fronting the internal ALB."
+  value       = aws_cloudfront_distribution.api.id
+}
+
+output "cloudfront_domain_name" {
+  description = "AWS-generated CloudFront domain (dxxxx.cloudfront.net) with a valid AWS-managed TLS certificate."
+  value       = aws_cloudfront_distribution.api.domain_name
+}
+
+output "api_base_url" {
+  description = "Public HTTPS base URL for /oauth/*, /.well-known/* and /v1/* (custom domain when configured)."
+  value       = "https://${local.custom_domain_enabled ? var.custom_domain : aws_cloudfront_distribution.api.domain_name}"
 }
 
 output "ecs_cluster_name" {
@@ -57,6 +72,6 @@ output "waf_enabled" {
 }
 
 output "waf_web_acl_arn" {
-  description = "ARN of the AWS WAFv2 Web ACL attached to the public ALB (null when enable_waf is false)."
+  description = "ARN of the CloudFront-scoped AWS WAFv2 Web ACL (us-east-1) attached to the distribution (null when enable_waf is false)."
   value       = var.enable_waf ? aws_wafv2_web_acl.public[0].arn : null
 }
