@@ -232,8 +232,12 @@ describe('Phase 7 — Infrastructure, Security & Supply-Chain Contracts (P7-12, 
     expect(appCloudfront).toContain('viewer_protocol_policy   = "https-only"');
     expect(appCloudfront).toContain('name = "Managed-CachingDisabled"');
     expect(appCloudfront).toContain('name = "Managed-AllViewer"');
-    expect(appCloudfront).toContain('cloudfront_default_certificate = !local.custom_domain_enabled');
-    expect(appCloudfront).toContain('web_acl_id      = var.enable_waf ? aws_wafv2_web_acl.public[0].arn : null');
+    expect(appCloudfront).toContain(
+      'cloudfront_default_certificate = !local.custom_domain_enabled',
+    );
+    expect(appCloudfront).toContain(
+      'web_acl_id      = var.enable_waf ? aws_wafv2_web_acl.public[0].arn : null',
+    );
 
     // Provisioning role can manage CloudFront and its VPC origin service-linked role
     expect(bootstrapMain).toContain('"cloudfront:*"');
