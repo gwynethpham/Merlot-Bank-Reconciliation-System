@@ -1,0 +1,6 @@
+# Example production variables — copy to git-ignored terraform.tfvars or pass via TF_VAR_*.
+# NEVER commit real AWS account IDs, ARNs, hostnames, or secrets.
+
+region              = "ap-southeast-1"
+image_tag           = "v1.0.0"
+acm_certificate_arn = "arn:aws:acm:ap-southeast-1:000000000000:certificate/00000000-0000-0000-0000-000000000000"
