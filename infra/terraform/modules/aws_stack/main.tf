@@ -54,3 +54,21 @@ module "app" {
   processing_max               = var.processing_max
   enable_waf                   = var.enable_waf
 }
+
+module "queue_metrics" {
+  source = "../aws_queue_metrics"
+
+  env_name                      = var.env_name
+  vpc_id                        = module.network.vpc_id
+  app_subnet_ids                = module.network.app_subnet_ids
+  mq_security_group_id          = module.network.security_group_ids.mq
+  mq_console_url                = module.data.mq_console_url
+  mq_broker_name                = module.data.mq_broker_name
+  mq_secret_arn                 = module.data.mq_secret_arn
+  kms_key_arn                   = module.data.kms_key_arn
+  alb_arn_suffix                = module.app.alb_arn_suffix
+  ecs_cluster_name              = module.app.ecs_cluster_name
+  ecs_service_names             = module.app.service_names
+  processing_autoscaling_target = module.app.processing_autoscaling_target
+  db_identifier                 = module.data.db_identifier
+}

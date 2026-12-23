@@ -32,3 +32,28 @@ output "imports_bucket_name" {
   description = "S3 imports bucket name."
   value       = module.data.imports_bucket_name
 }
+
+output "app_subnet_ids" {
+  description = "Private application subnet IDs (for ECS RunTask migration execution)."
+  value       = module.network.app_subnet_ids
+}
+
+output "migrate_security_group_id" {
+  description = "Security group ID for one-shot ECS migration tasks (egress to RDS 5432 + AWS HTTPS 443)."
+  value       = module.network.security_group_ids.identity
+}
+
+output "queue_metrics_lambda_name" {
+  description = "Queue-metrics Lambda function name."
+  value       = module.queue_metrics.lambda_function_name
+}
+
+output "sns_alerts_topic_arn" {
+  description = "KMS-encrypted SNS topic ARN for CloudWatch operational alarms."
+  value       = module.queue_metrics.sns_alerts_topic_arn
+}
+
+output "waf_web_acl_arn" {
+  description = "AWS WAFv2 Web ACL ARN (null when enable_waf is false)."
+  value       = module.app.waf_web_acl_arn
+}

@@ -698,3 +698,154 @@ resource "aws_appautoscaling_policy" "processing_cpu" {
     }
   }
 }
+
+# --- AWS WAFv2 on Public ALB (enabled in production only, §10.5) -------------
+
+resource "aws_wafv2_web_acl" "public" {
+  count       = var.enable_waf ? 1 : 0
+  name        = "${var.env_name}-bankrec-alb-waf"
+  description = "Regional WAFv2 Web ACL protecting ${var.env_name} public BankRec ALB (§10.5)"
+  scope       = "REGIONAL"
+
+  default_action {
+    allow {}
+  }
+
+  rule {
+    name     = "AWSManagedRulesCommonRuleSet"
+    priority = 10
+
+    override_action {
+      none {}
+    }
+
+    statement {
+      managed_rule_group_statement {
+        name        = "AWSManagedRulesCommonRuleSet"
+        vendor_name = "AWS"
+
+        # Allow multi-megabyte CSV/XLSX streaming uploads on POST /v1/imports without hitting the 8 KB body cap (R-3).
+        rule_action_override {
+          name = "SizeRestrictions_BODY"
+          action_to_use {
+            count {}
+          }
+        }
+      }
+    }
+
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${var.env_name}-bankrec-waf-common"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  rule {
+    name     = "AWSManagedRulesKnownBadInputsRuleSet"
+    priority = 20
+
+    override_action {
+      none {}
+    }
+
+    statement {
+      managed_rule_group_statement {
+        name        = "AWSManagedRulesKnownBadInputsRuleSet"
+        vendor_name = "AWS"
+      }
+    }
+
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${var.env_name}-bankrec-waf-bad-inputs"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  rule {
+    name     = "PerIpRateLimit"
+    priority = 30
+
+    action {
+      block {}
+    }
+
+    statement {
+      rate_based_statement {
+        limit              = 2000
+        aggregate_key_type = "IP"
+      }
+    }
+
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${var.env_name}-bankrec-waf-rate-limit"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  visibility_config {
+    cloudwatch_metrics_enabled = true
+    metric_name                = "${var.env_name}-bankrec-waf"
+    sampled_requests_enabled   = true
+  }
+}
+
+resource "aws_wafv2_web_acl_association" "public" {
+  count        = var.enable_waf ? 1 : 0
+  resource_arn = aws_lb.public.arn
+  web_acl_arn  = aws_wafv2_web_acl.public[0].arn
+}
+
+resource "aws_cloudwatch_log_group" "waf" {
+  count             = var.enable_waf ? 1 : 0
+  name              = "aws-waf-logs-${var.env_name}-bankrec"
+  retention_in_days = var.log_retention_days
+  kms_key_id        = var.kms_key_arn
+}
+
+data "aws_iam_policy_document" "waf_log_delivery" {
+  count = var.enable_waf ? 1 : 0
+
+  statement {
+    sid    = "AllowWafLogDeliveryToCloudWatch"
+    effect = "Allow"
+    actions = [
+      "logs:CreateLogStream",
+      "logs:PutLogEvents",
+    ]
+    resources = ["${aws_cloudwatch_log_group.waf[0].arn}:*"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["delivery.logs.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "aws:SourceAccount"
+      values   = [data.aws_caller_identity.current.account_id]
+    }
+
+    condition {
+      test     = "ArnLike"
+      variable = "aws:SourceArn"
+      values   = ["arn:aws:logs:${var.region}:${data.aws_caller_identity.current.account_id}:*"]
+    }
+  }
+}
+
+resource "aws_cloudwatch_log_resource_policy" "waf" {
+  count           = var.enable_waf ? 1 : 0
+  policy_name     = "${var.env_name}-bankrec-waf-log-delivery"
+  policy_document = data.aws_iam_policy_document.waf_log_delivery[0].json
+}
+
+resource "aws_wafv2_web_acl_logging_configuration" "public" {
+  count                   = var.enable_waf ? 1 : 0
+  log_destination_configs = [aws_cloudwatch_log_group.waf[0].arn]
+  resource_arn            = aws_wafv2_web_acl.public[0].arn
+
+  depends_on = [aws_cloudwatch_log_resource_policy.waf]
+}

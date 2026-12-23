@@ -13,6 +13,11 @@ output "db_port" {
   value       = aws_db_instance.this.port
 }
 
+output "db_identifier" {
+  description = "RDS PostgreSQL instance identifier (for CloudWatch alarms)."
+  value       = aws_db_instance.this.identifier
+}
+
 output "db_master_user_secret_arn" {
   description = "Secrets Manager ARN of the RDS-managed master password."
   value       = aws_db_instance.this.master_user_secret[0].secret_arn
@@ -23,9 +28,19 @@ output "mq_broker_id" {
   value       = aws_mq_broker.this.id
 }
 
+output "mq_broker_name" {
+  description = "Amazon MQ broker name (for CloudWatch alarms)."
+  value       = aws_mq_broker.this.broker_name
+}
+
 output "mq_amqp_endpoint" {
   description = "Amazon MQ AMQPS endpoint."
   value       = try(aws_mq_broker.this.instances[0].endpoints[0], "")
+}
+
+output "mq_console_url" {
+  description = "Amazon MQ RabbitMQ Management HTTPS URL."
+  value       = try(aws_mq_broker.this.instances[0].console_url, "")
 }
 
 output "mq_secret_arn" {
