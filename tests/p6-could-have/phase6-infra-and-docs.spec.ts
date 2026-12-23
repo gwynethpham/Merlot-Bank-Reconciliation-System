@@ -178,6 +178,12 @@ describe('Phase 6 — Could-have (T3) Infrastructure, CI/CD, Metrics Wiring & De
         expect(['outputs', 'result']).toContain(match[2]);
       }
 
+      // GitHub Actions forbids referencing `matrix.*` in a job-level `if:` condition
+      const jobLevelIfs = content.matchAll(/^ {4}if:\s*(.+)$/gm);
+      for (const match of jobLevelIfs) {
+        expect(match[1]).not.toContain('matrix.');
+      }
+
       // R-6: never interpolate untrusted inputs/refs/secrets directly inside `run:` shell bodies
       for (const runBlock of extractWorkflowRunBlocks(content)) {
         expect(runBlock).not.toMatch(/\$\{\{\s*(inputs|secrets)\./);
