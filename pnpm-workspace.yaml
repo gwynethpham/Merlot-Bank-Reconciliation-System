@@ -1,6 +1,8 @@
 packages:
   - 'apps/*'
   - 'libs/*'
+overrides:
+  unzipper: '>=0.12.5'
 allowBuilds:
   '@parcel/watcher': false
   cpu-features: false
