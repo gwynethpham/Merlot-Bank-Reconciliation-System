@@ -23,6 +23,10 @@ RUN pnpm --filter @bankrec/contracts build \
 FROM node:24-alpine AS runner
 WORKDIR /app
 
+RUN apk upgrade --no-cache \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
+
 ENV NODE_ENV=production
 
 COPY --chown=node:node --from=builder /prod /app

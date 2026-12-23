@@ -37,17 +37,22 @@ services:
       retries: 15
 
   seaweedfs:
-    image: chrislusf/seaweedfs:latest
+    image: chrislusf/seaweedfs:4.59
     container_name: bankrec-local-seaweedfs
     restart: unless-stopped
-    command: ['server', '-s3', '-dir=/data', '-s3.port=8333']
+    entrypoint: ['/bin/sh', '/usr/local/bin/bankrec-seaweedfs-entrypoint.sh']
+    environment:
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?S3_ACCESS_KEY is required}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?S3_SECRET_KEY is required}
+      S3_PROCESSING_ACCESS_KEY: ${S3_PROCESSING_ACCESS_KEY:-}
+      S3_PROCESSING_SECRET_KEY: ${S3_PROCESSING_SECRET_KEY:-}
     ports:
       - '127.0.0.1:${S3_PORT:-8333}:8333'
     volumes:
       - bankrec_local_seaweedfs:/data
+      - ./docker/seaweedfs/entrypoint.sh:/usr/local/bin/bankrec-seaweedfs-entrypoint.sh:ro
     healthcheck:
-      test:
-        ['CMD-SHELL', 'wget -qO- http://127.0.0.1:8333/ >/dev/null 2>&1 || nc -z 127.0.0.1 8333']
+      test: ['CMD-SHELL', 'nc -z 127.0.0.1 8333']
       interval: 5s
       timeout: 5s
       retries: 15
@@ -149,8 +154,8 @@ services:
       S3_ENDPOINT: http://seaweedfs:8333
       S3_REGION: ${S3_REGION:-ap-southeast-1}
       S3_BUCKET: ${S3_BUCKET:-bankrec-imports}
-      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?S3_ACCESS_KEY is required}
-      S3_SECRET_KEY: ${S3_SECRET_KEY:?S3_SECRET_KEY is required}
+      S3_ACCESS_KEY: ${S3_PROCESSING_ACCESS_KEY:-${S3_ACCESS_KEY:?S3_ACCESS_KEY is required}}
+      S3_SECRET_KEY: ${S3_PROCESSING_SECRET_KEY:-${S3_SECRET_KEY:?S3_SECRET_KEY is required}}
       S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN is required}
       BATCH_SIZE: ${BATCH_SIZE:-10000}

@@ -1,0 +1,32 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: docker
+    directories:
+      - /apps/identity-service
+      - /apps/import-service
+      - /apps/processing-service
+      - /docker/migrate
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: terraform
+    directories:
+      - /infra/terraform/envs/local
+      - /infra/terraform/envs/staging
+      - /infra/terraform/envs/production
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5

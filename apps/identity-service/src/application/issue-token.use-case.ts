@@ -10,6 +10,8 @@ import {
 
 // Precomputed valid 60-char bcrypt hash used to equalize timing when client_id does not exist.
 const DUMMY_BCRYPT_HASH = '$2b$10$9GEFCeH42z/qSvImrIdmC.kTZO/41ke3KAxHaklhRZG2rVPH1N0iK';
+export const MAX_CLIENT_ID_LENGTH = 128;
+export const MAX_CLIENT_SECRET_LENGTH = 256;
 
 export interface IssueTokenCommand {
   readonly grantType: string | undefined;
@@ -50,6 +52,16 @@ export class IssueTokenUseCase {
       throw new UnauthorizedException({
         title: 'Invalid Client',
         message: 'Missing client credentials',
+      });
+    }
+
+    if (
+      clientId.length > MAX_CLIENT_ID_LENGTH ||
+      Buffer.byteLength(clientSecret, 'utf8') > MAX_CLIENT_SECRET_LENGTH
+    ) {
+      throw new UnauthorizedException({
+        title: 'Invalid Client',
+        message: 'Client credentials exceed maximum allowed length',
       });
     }
 

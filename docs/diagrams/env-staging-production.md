@@ -6,8 +6,9 @@
 
 ```mermaid
 flowchart TB
-    Clients["Bank Back-Office API Clients\n(HTTPS / TLS 1.2+)"]
-    WAF["AWS WAF [T3, Prod enabled]\nRate & Managed Rules"]
+    Clients["Bank Back-Office API Clients\n(HTTPS)"]
+    CF["Amazon CloudFront\nhttps://dxxxx.cloudfront.net (AWS cert)\nor optional custom domain, no caching"]
+    WAF["AWS WAF (CLOUDFRONT scope, us-east-1) [T3, Prod enabled]\nRate & Managed Rules"]
     ECR["Amazon ECR\nContainer Images"]
     Secrets["AWS Secrets Manager\nRDS Master, MQ Pass,\nJWT Private Key, Internal Token"]
     S3Imports["Amazon S3 (Imports Bucket)\nSSE-KMS, Public Access Blocked,\nVersioning (Prod), 7d Abort Multipart"]
@@ -15,11 +16,11 @@ flowchart TB
 
     subgraph VPC["AWS VPC (ap-southeast-1, Multi-AZ)"]
         subgraph PublicSubnets["Public Subnets (AZ-a / AZ-b)"]
-            ALB["Application Load Balancer\nHTTPS (ACM), idle_timeout=4000s"]
             NAT["NAT Gateway\n(Staging: single | Prod: per-AZ)"]
         end
 
         subgraph AppSubnets["Private App Subnets (ECS Fargate)"]
+            ALB["Internal Application Load Balancer\nHTTP :80 from CloudFront VPC origin only"]
             IdECS["ECS Service: identity-service\n(:3001)"]
             ImECS["ECS Service: import-service\n(:3002, IAM: s3:PutObject/GetObject)"]
             PrECS["ECS Service: processing-service\n(:3003 internal via ECS Service Connect,\nstopTimeout=120s, Prod 2-10 tasks)"]
@@ -40,7 +41,9 @@ flowchart TB
         CW["CloudWatch Metrics & Alarms\nQueueReady, DlqReady > 0,\nALB 5xx, RDS CPU/Storage, MQ Mem"]
     end
 
-    Clients --> WAF --> ALB
+    Clients --> CF
+    WAF -.->|"web_acl_id"| CF
+    CF -->|"VPC origin (private AWS network)"| ALB
     ALB -->|"/oauth/*"| IdECS
     ALB -->|"/v1/*"| ImECS
     ImECS -->|"Internal HTTP (Service Connect)\nX-Internal-Token"| PrECS

@@ -208,6 +208,10 @@ describe('Import Service Upload, Idempotency & Duplicate Integration (P3-03, P3-
   });
 
   it('AC-9: enforces per-client 429 rate limiting with Retry-After while leaving other clients unaffected', async () => {
+    await importPool.query('DELETE FROM import.upload_rate_limits WHERE client_id IN ($1, $2)', [
+      clientA,
+      clientB,
+    ]);
     const rateLimitedApp = await startImportApp({
       JWKS_URI: `${identity.baseUrl}/.well-known/jwks.json`,
       RATE_LIMIT_MAX: '2',
@@ -251,6 +255,10 @@ describe('Import Service Upload, Idempotency & Duplicate Integration (P3-03, P3-
       createdJobIds.push(clientBRes.body.jobId as string);
       createdS3Keys.push(`imports/${clientBRes.body.jobId as string}/source`);
     } finally {
+      await importPool.query('DELETE FROM import.upload_rate_limits WHERE client_id IN ($1, $2)', [
+        clientA,
+        clientB,
+      ]);
       await rateLimitedApp.app.close();
     }
   });
@@ -356,6 +364,69 @@ describe('Import Service Upload, Idempotency & Duplicate Integration (P3-03, P3-
       [dupJobId],
     );
     expect(outbox.rowCount).toBe(0);
+  });
+
+  it('P7-11 AC-8 retains the global duplicate summary and uploader-scoped job lookup', async () => {
+    const csv = Buffer.from(
+      `date,content,amount,type\n21/03/2020 10:20:11,DUP-POLICY-${randomUUID()},+500.000,Deposit\n`,
+    );
+    const server = importApp.app.getHttpServer();
+    const prior = await request(server)
+      .post('/v1/imports')
+      .set('Authorization', `Bearer ${tokenA}`)
+      .attach('file', csv, 'prior.csv');
+    expect(prior.status).toBe(202);
+    const priorId = prior.body.jobId as string;
+    createdJobIds.push(priorId);
+    createdS3Keys.push(`imports/${priorId}/source`);
+
+    const key = randomUUID();
+    const uploadAsOtherClient = () =>
+      request(server)
+        .post('/v1/imports')
+        .set('Authorization', `Bearer ${tokenB}`)
+        .set('Idempotency-Key', key)
+        .attach('file', csv, 'duplicate.csv');
+
+    const warning = await uploadAsOtherClient();
+    expect(warning.status).toBe(201);
+    const duplicateId = warning.body.jobId as string;
+    createdJobIds.push(duplicateId);
+    createdS3Keys.push(`imports/${duplicateId}/source`);
+    expect(warning.body.duplicateOf).toEqual({
+      jobId: priorId,
+      fileName: 'prior.csv',
+      validRows: 0,
+    });
+
+    const replay = await uploadAsOtherClient();
+    expect(replay.status).toBe(200);
+    expect(replay.body).toEqual(warning.body);
+
+    await request(server)
+      .get(`/v1/imports/${priorId}`)
+      .set('Authorization', `Bearer ${tokenB}`)
+      .expect(404);
+    await request(server)
+      .get(`/v1/imports/${priorId}/errors`)
+      .set('Authorization', `Bearer ${tokenB}`)
+      .expect(404);
+    await request(server)
+      .post(`/v1/imports/${priorId}/confirm`)
+      .set('Authorization', `Bearer ${tokenB}`)
+      .expect(404);
+    await request(server)
+      .get(`/v1/imports/${duplicateId}`)
+      .set('Authorization', `Bearer ${tokenB}`)
+      .expect(200);
+
+    // R-9: Client B can confirm its own duplicate job into QUEUED.
+    const confirmed = await request(server)
+      .post(`/v1/imports/${duplicateId}/confirm`)
+      .set('Authorization', `Bearer ${tokenB}`);
+    expect(confirmed.status).toBe(202);
+    expect(confirmed.body.jobId).toBe(duplicateId);
+    expect(confirmed.body.status).toBe('QUEUED');
   });
 
   it('AC-12: serializes concurrent uploads of the same novel file under pg_advisory_xact_lock (1x 202 QUEUED, 1x 201 AWAITING_CONFIRMATION)', async () => {
