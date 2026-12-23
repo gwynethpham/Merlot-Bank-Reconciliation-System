@@ -390,3 +390,15 @@ pnpm test:testcontainers  # Priority integration tests 1-5 on isolated Testconta
 pnpm test:integration     # All integration suites (--runInBand)
 pnpm test                 # Full test suite
 ```
+
+---
+
+## 11. Operations, Terraform & T3 Architecture Notes
+
+| Topic                              | Artifact                                                                                                      | Notes                                                                                                                                                                                                                                |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Dev VPS Deployment (`envs/dev`)    | [`docs/vps-dev-deployment.md`](docs/vps-dev-deployment.md)                                                    | Reuses `runtime_docker` over SSH + Caddy TLS (80/443 only) + nightly `pg_dump` backup cron (§10.4)                                                                                                                                   |
+| AWS Queue Metrics, Alarms & WAF    | [`infra/terraform/modules/aws_queue_metrics`](infra/terraform/modules/aws_queue_metrics/main.tf)              | 1-minute EventBridge Scheduler → VPC Lambda → `QueueReady`/`DlqReady` custom metrics, `QueueReady` ECS autoscaling, 6 CloudWatch alarms → KMS SNS, and regional AWS WAFv2 on production ALB (§10.5)                                  |
+| Terraform Bootstrap & CD Pipelines | [`infra/terraform/bootstrap`](infra/terraform/bootstrap/main.tf) & [`.github/workflows/`](.github/workflows/) | Local-state bootstrap (KMS S3 state bucket + GitHub OIDC roles), PR plan (`terraform-plan.yml`), Dev VPS deploy (`deploy-dev.yml`), and Staging/Production AWS deploy with migration-before-rollout (`deploy-aws.yml`) (§10.6–§10.7) |
+| Internal Prometheus Metrics        | [`libs/common/src/metrics`](libs/common/src/metrics/)                                                         | Internal-only `GET /metrics` (`prom-client`) across all 3 services — HTTP counters/latency, job duration, rows/s, batch duration, DLQ metrics (never routed by ALB/Caddy; supports optional `METRICS_INTERNAL_TOKEN`) (§12)          |
+| Presigned Multipart Upload Design  | [`docs/presigned-multipart-upload.md`](docs/presigned-multipart-upload.md)                                    | Architecture design note, sequence diagram, proposed `/v1/imports/multipart/*` contracts, checksum & duplicate strategies, and trade-offs for multi-GB files (§10.5, §14)                                                            |
