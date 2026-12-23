@@ -3,7 +3,10 @@ packages:
   - 'libs/*'
 allowBuilds:
   '@parcel/watcher': false
+  cpu-features: false
   esbuild: true
+  protobufjs: false
+  ssh2: false
 minimumReleaseAgeExclude:
   - '@aws-sdk/client-s3@3.1195.0'
   - '@nestjs/common@12.7.6'
