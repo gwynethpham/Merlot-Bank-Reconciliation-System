@@ -154,7 +154,7 @@ jobs:
 
       - name: Validate Terraform environments
         run: |
-          for env_dir in infra/terraform/envs/local infra/terraform/envs/staging infra/terraform/envs/production; do
+          for env_dir in infra/terraform/envs/local infra/terraform/envs/dev infra/terraform/envs/staging infra/terraform/envs/production infra/terraform/bootstrap; do
             echo "=== Validating ${env_dir} ==="
             terraform -chdir="${env_dir}" init -backend=false -input=false
             terraform -chdir="${env_dir}" validate

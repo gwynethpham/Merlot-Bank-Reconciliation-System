@@ -1,0 +1,7 @@
+# Applied once by an account administrator using local state (docs/instruction.md §10.6).
+# Copy to terraform.tfvars (never commit) and run:
+#   terraform -chdir=infra/terraform/bootstrap init
+#   terraform -chdir=infra/terraform/bootstrap apply
+
+region            = "ap-southeast-1"
+github_repository = "your-org/Merlot-Bank-Reconciliation-System"

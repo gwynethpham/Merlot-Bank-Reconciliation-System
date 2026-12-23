@@ -1,0 +1,197 @@
+name: Deploy Staging & Production (AWS)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 'Release tag (e.g. v1.0.0) to deploy or roll back to'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-aws-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  deploy-staging:
+    name: Deploy Staging (Infra → ECR → Migrate → Rollout)
+    if: ${{ vars.AWS_STAGING_DEPLOY_ROLE_ARN != '' }}
+    environment: staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve and validate release image tag
+        id: meta
+        env:
+          INPUT_IMAGE_TAG: ${{ inputs.image_tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          TAG="${INPUT_IMAGE_TAG:-$REF_NAME}"
+          if [[ ! "${TAG}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "Invalid image_tag: must match ^[A-Za-z0-9._-]+$" >&2
+            exit 1
+          fi
+          echo "image_tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Configure AWS credentials (staging OIDC role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_STAGING_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.11.4
+          terraform_wrapper: false
+
+      - name: Provision network, data tier, ECR repos, ECS cluster & migrate task definition
+        env:
+          TF_VAR_image_tag: ${{ steps.meta.outputs.image_tag }}
+          TF_VAR_acm_certificate_arn: ${{ vars.STAGING_ACM_CERT_ARN }}
+        run: |
+          terraform -chdir=infra/terraform/envs/staging init -input=false
+          terraform -chdir=infra/terraform/envs/staging apply -auto-approve -input=false \
+            -target=module.stack.module.network \
+            -target=module.stack.module.data \
+            -target=module.stack.module.app.aws_ecr_repository.services \
+            -target=module.stack.module.app.aws_cloudwatch_log_group.services \
+            -target=module.stack.module.app.aws_ecs_cluster.this \
+            -target=module.stack.module.app.aws_iam_role.execution \
+            -target=module.stack.module.app.aws_iam_role_policy_attachment.execution_base \
+            -target=module.stack.module.app.aws_iam_role_policy.execution_secrets \
+            -target=module.stack.module.app.aws_iam_role.migrate_task \
+            -target=module.stack.module.app.aws_ecs_task_definition.migrate
+
+      - name: Login to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push images to staging ECR
+        env:
+          ECR_REGISTRY: ${{ steps.ecr.outputs.registry }}
+          IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
+        run: |
+          for svc in identity-service import-service processing-service; do
+            docker build -f "apps/${svc}/Dockerfile" -t "${ECR_REGISTRY}/staging/bankrec/${svc}:${IMAGE_TAG}" .
+            docker push "${ECR_REGISTRY}/staging/bankrec/${svc}:${IMAGE_TAG}"
+          done
+          docker build -f docker/migrate/Dockerfile -t "${ECR_REGISTRY}/staging/bankrec/migrate:${IMAGE_TAG}" .
+          docker push "${ECR_REGISTRY}/staging/bankrec/migrate:${IMAGE_TAG}"
+
+      - name: Run one-shot ECS migration task before rolling out services (§10.7)
+        run: |
+          CLUSTER="$(terraform -chdir=infra/terraform/envs/staging output -raw ecs_cluster_name)"
+          MIGRATE_TD="$(terraform -chdir=infra/terraform/envs/staging output -raw migrate_task_definition_arn)"
+          SUBNETS="$(terraform -chdir=infra/terraform/envs/staging output -json app_subnet_ids | jq -r 'join(",")')"
+          MIGRATE_SG="$(terraform -chdir=infra/terraform/envs/staging output -raw migrate_security_group_id)"
+
+          TASK_ARN="$(aws ecs run-task \
+            --cluster "${CLUSTER}" \
+            --launch-type FARGATE \
+            --task-definition "${MIGRATE_TD}" \
+            --network-configuration "awsvpcConfiguration={subnets=[${SUBNETS}],securityGroups=[${MIGRATE_SG}],assignPublicIp=DISABLED}" \
+            --query 'tasks[0].taskArn' --output text)"
+          aws ecs wait tasks-stopped --cluster "${CLUSTER}" --tasks "${TASK_ARN}"
+          EXIT_CODE="$(aws ecs describe-tasks --cluster "${CLUSTER}" --tasks "${TASK_ARN}" --query 'tasks[0].containers[0].exitCode' --output text)"
+          test "${EXIT_CODE}" = "0"
+
+      - name: Apply full staging stack and roll out ECS services
+        env:
+          TF_VAR_image_tag: ${{ steps.meta.outputs.image_tag }}
+          TF_VAR_acm_certificate_arn: ${{ vars.STAGING_ACM_CERT_ARN }}
+        run: |
+          terraform -chdir=infra/terraform/envs/staging apply -auto-approve -input=false
+
+  deploy-production:
+    name: Deploy Production (Manual Approval → Infra → ECR → Migrate → Rollout)
+    needs: deploy-staging
+    if: ${{ vars.AWS_PRODUCTION_DEPLOY_ROLE_ARN != '' }}
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (production OIDC role)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_PRODUCTION_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.11.4
+          terraform_wrapper: false
+
+      - name: Provision network, data tier, ECR repos, ECS cluster & migrate task definition
+        env:
+          TF_VAR_image_tag: ${{ needs.deploy-staging.outputs.image_tag }}
+          TF_VAR_acm_certificate_arn: ${{ vars.PRODUCTION_ACM_CERT_ARN }}
+        run: |
+          terraform -chdir=infra/terraform/envs/production init -input=false
+          terraform -chdir=infra/terraform/envs/production apply -auto-approve -input=false \
+            -target=module.stack.module.network \
+            -target=module.stack.module.data \
+            -target=module.stack.module.app.aws_ecr_repository.services \
+            -target=module.stack.module.app.aws_cloudwatch_log_group.services \
+            -target=module.stack.module.app.aws_ecs_cluster.this \
+            -target=module.stack.module.app.aws_iam_role.execution \
+            -target=module.stack.module.app.aws_iam_role_policy_attachment.execution_base \
+            -target=module.stack.module.app.aws_iam_role_policy.execution_secrets \
+            -target=module.stack.module.app.aws_iam_role.migrate_task \
+            -target=module.stack.module.app.aws_ecs_task_definition.migrate
+
+      - name: Login to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push images to production ECR
+        env:
+          ECR_REGISTRY: ${{ steps.ecr.outputs.registry }}
+          IMAGE_TAG: ${{ needs.deploy-staging.outputs.image_tag }}
+        run: |
+          for svc in identity-service import-service processing-service; do
+            docker build -f "apps/${svc}/Dockerfile" -t "${ECR_REGISTRY}/production/bankrec/${svc}:${IMAGE_TAG}" .
+            docker push "${ECR_REGISTRY}/production/bankrec/${svc}:${IMAGE_TAG}"
+          done
+          docker build -f docker/migrate/Dockerfile -t "${ECR_REGISTRY}/production/bankrec/migrate:${IMAGE_TAG}" .
+          docker push "${ECR_REGISTRY}/production/bankrec/migrate:${IMAGE_TAG}"
+
+      - name: Run one-shot ECS migration task before rolling out services (§10.7)
+        run: |
+          CLUSTER="$(terraform -chdir=infra/terraform/envs/production output -raw ecs_cluster_name)"
+          MIGRATE_TD="$(terraform -chdir=infra/terraform/envs/production output -raw migrate_task_definition_arn)"
+          SUBNETS="$(terraform -chdir=infra/terraform/envs/production output -json app_subnet_ids | jq -r 'join(",")')"
+          MIGRATE_SG="$(terraform -chdir=infra/terraform/envs/production output -raw migrate_security_group_id)"
+
+          TASK_ARN="$(aws ecs run-task \
+            --cluster "${CLUSTER}" \
+            --launch-type FARGATE \
+            --task-definition "${MIGRATE_TD}" \
+            --network-configuration "awsvpcConfiguration={subnets=[${SUBNETS}],securityGroups=[${MIGRATE_SG}],assignPublicIp=DISABLED}" \
+            --query 'tasks[0].taskArn' --output text)"
+          aws ecs wait tasks-stopped --cluster "${CLUSTER}" --tasks "${TASK_ARN}"
+          EXIT_CODE="$(aws ecs describe-tasks --cluster "${CLUSTER}" --tasks "${TASK_ARN}" --query 'tasks[0].containers[0].exitCode' --output text)"
+          test "${EXIT_CODE}" = "0"
+
+      - name: Apply full production stack and roll out ECS services
+        env:
+          TF_VAR_image_tag: ${{ needs.deploy-staging.outputs.image_tag }}
+          TF_VAR_acm_certificate_arn: ${{ vars.PRODUCTION_ACM_CERT_ARN }}
+        run: |
+          terraform -chdir=infra/terraform/envs/production apply -auto-approve -input=false

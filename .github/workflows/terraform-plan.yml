@@ -1,0 +1,90 @@
+name: Terraform Plan (PR)
+
+on:
+  pull_request:
+    branches:
+      - main
+      - develop
+    paths:
+      - 'infra/terraform/**'
+
+permissions:
+  contents: read
+  id-token: write
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  detect-changes:
+    name: Detect Changed Terraform Environments
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      staging: ${{ steps.filter.outputs.staging }}
+      production: ${{ steps.filter.outputs.production }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Identify changed AWS environments
+        id: filter
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          CHANGED="$(git diff --name-only "origin/${BASE_REF}...HEAD" -- infra/terraform/)"
+          echo "Changed Terraform files:"
+          echo "${CHANGED}"
+          if echo "${CHANGED}" | grep -Eq '^infra/terraform/(modules/aws_|envs/staging/)'; then
+            echo "staging=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "staging=false" >> "$GITHUB_OUTPUT"
+          fi
+          if echo "${CHANGED}" | grep -Eq '^infra/terraform/(modules/aws_|envs/production/)'; then
+            echo "production=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "production=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  plan:
+    name: Terraform Plan (${{ matrix.env }})
+    needs: detect-changes
+    if: ${{ vars.AWS_PLAN_ROLE_ARN != '' && ((matrix.env == 'staging' && needs.detect-changes.outputs.staging == 'true') || (matrix.env == 'production' && needs.detect-changes.outputs.production == 'true')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - env: staging
+            acm_var: STAGING_ACM_CERT_ARN
+          - env: production
+            acm_var: PRODUCTION_ACM_CERT_ARN
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials via GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.11.4
+          terraform_wrapper: false
+
+      - name: Terraform Init & Plan
+        env:
+          TARGET_ENV: ${{ matrix.env }}
+          TF_VAR_image_tag: ${{ github.sha }}
+          TF_VAR_acm_certificate_arn: ${{ vars[matrix.acm_var] }}
+        run: |
+          terraform -chdir="infra/terraform/envs/${TARGET_ENV}" init -input=false
+          terraform -chdir="infra/terraform/envs/${TARGET_ENV}" plan -input=false -no-color
