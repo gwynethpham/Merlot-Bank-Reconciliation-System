@@ -1,0 +1,106 @@
+{
+  "schema_version": "1.2",
+  "feature": "p5-buffer-tests-ci-terraform",
+  "title": "Phase 5 — Buffer: Remaining Integration Tests, PR CI & Terraform (P5-01..P5-04)",
+  "mode": "auto",
+  "mode_escalated": "",
+  "publish_authorized": true,
+  "status": "completed",
+  "blocked_reason": "",
+  "current_stage": "done",
+  "created_at": "2026-12-23T08:38:15+07:00",
+  "updated_at": "2026-12-23T09:24:42+07:00",
+  "source": {
+    "type": "clickup",
+    "id": "1100320000234984",
+    "url": "https://app.clickup.com/1100320000031059/v/l/li/1100320000234984",
+    "tasks": [
+      { "id": "z8qgvcru27", "key": "P5-01", "comment_id": "1100320000407024", "checklist_id": "1bd0b2ca-596d-4bb8-92ab-5ebf17254fbb" },
+      { "id": "z8qgvcru28", "key": "P5-02", "comment_id": "1100320000407025", "checklist_id": "0eabd8a9-d493-4a83-8444-5212e2809847" },
+      { "id": "z8qgvcru29", "key": "P5-03", "comment_id": "1100320000407026", "checklist_id": "39809cde-c32d-4cca-ba3e-edb96010b406" },
+      { "id": "z8qgvcru2a", "key": "P5-04", "comment_id": "1100320000407027", "checklist_id": "7cca8aed-8d15-4915-938f-d61cccbde61d" }
+    ]
+  },
+  "git": {
+    "base_commit": "60ada4fc4d937beb08ed9b03e85e5f4e0b1b36ba",
+    "branch": "feat/p5-buffer-tests-ci-terraform",
+    "head_commit": "3f1d7c3d38c22020215e7a1dadbc3df2e1ae320e",
+    "pr_url": "https://github.com/gwynethpham/Merlot-Bank-Reconciliation-System-/pull/5"
+  },
+  "preflight": {
+    "dirty_files": ["AGENTS.md", "CLAUDE.md", "history/"]
+  },
+  "commands": {
+    "build": "pnpm build",
+    "typecheck": "pnpm typecheck",
+    "lint": "pnpm lint",
+    "format_check": "pnpm exec prettier --check tests/p5-buffer .github/workflows/ci.yml .github/dependabot.yml",
+    "test": "pnpm test --runInBand",
+    "test_unit": "pnpm test:unit",
+    "test_targeted": "NODE_OPTIONS=--experimental-vm-modules pnpm jest tests/p5-buffer/remaining-scenarios.testcontainers.integration.spec.ts --runInBand",
+    "e2e": "terraform fmt -check -recursive infra/terraform && terraform init -backend=false && validate (local, staging, production)"
+  },
+  "baseline": {
+    "captured_at": "2026-12-23T08:39:49+07:00",
+    "results": {
+      "build": { "exit_code": 0, "errors": 0, "log": "logs/baseline-build.log" },
+      "typecheck": { "exit_code": 0, "errors": 0, "log": "logs/baseline-typecheck.log" },
+      "lint": { "exit_code": 0, "errors": 0, "log": "logs/baseline-lint.log" },
+      "format_check": { "exit_code": 1, "errors": 2, "log": "logs/baseline-format.log" },
+      "test": { "exit_code": 0, "passed": 43, "failed": 0, "log": "logs/baseline-unit.log" }
+    },
+    "preexisting_failures": [
+      "prettier --check . warns on intentionally untracked local files AGENTS.md and CLAUDE.md"
+    ],
+    "not_run": []
+  },
+  "assumptions": [
+    { "id": "A-1", "text": "Place P5-01 tests in tests/p5-buffer/ reusing P4-01 testcontainers-env.ts", "impact": "low", "decided_by": "auto" },
+    { "id": "A-2", "text": "Add static contract spec tests/p5-buffer/ci-and-terraform-config.spec.ts for AC-7..AC-13", "impact": "low", "decided_by": "auto" },
+    { "id": "A-3", "text": "tflint and trivy execute in GitHub Actions CI (not installed locally)", "impact": "low", "decided_by": "auto" },
+    { "id": "A-4", "text": "import-service IAM task role includes s3:DeleteObject and s3:ListBucket for reaper & health check", "impact": "low", "decided_by": "auto" },
+    { "id": "A-5", "text": "Clean up .terraform/ and macOS-only .terraform.lock.hcl after validation", "impact": "low", "decided_by": "auto" }
+  ],
+  "budgets": {
+    "build_heal_per_task": 3,
+    "test_heal_per_run": 3,
+    "review_remediation_cycles": 2,
+    "build_reentries": 4
+  },
+  "counters": {
+    "build_heal_attempts": 1,
+    "test_heal_attempts": 0,
+    "review_remediation_cycles": 1,
+    "build_reentries": 1
+  },
+  "findings": [
+    { "id": "R-1", "severity": "HIGH", "confidence": "CONFIRMED", "source": "code-review", "location": "infra/terraform/modules/aws_stack/versions.tf:4", "status": "fixed", "cycle": 1 },
+    { "id": "R-2", "severity": "HIGH", "confidence": "CONFIRMED", "source": "code-review", "location": "infra/terraform/modules/aws_app/main.tf:443", "status": "fixed", "cycle": 1 },
+    { "id": "R-3", "severity": "HIGH", "confidence": "CONFIRMED", "source": "code-review", "location": "infra/terraform/modules/aws_app/main.tf:272", "status": "fixed", "cycle": 1 },
+    { "id": "R-4", "severity": "HIGH", "confidence": "CONFIRMED", "source": "security-review", "location": "infra/terraform/modules/aws_data/main.tf:18", "status": "fixed", "cycle": 1 },
+    { "id": "R-5", "severity": "MEDIUM", "confidence": "CONFIRMED", "source": "code-review", "location": ".github/workflows/ci.yml:29", "status": "fixed", "cycle": 1 },
+    { "id": "R-6", "severity": "MEDIUM", "confidence": "CONFIRMED", "source": "code-review", "location": "infra/terraform/modules/aws_app/main.tf:396", "status": "accepted-risk", "cycle": 1 },
+    { "id": "R-7", "severity": "MEDIUM", "confidence": "CONFIRMED", "source": "security-review", "location": ".github/workflows/ci.yml:26", "status": "open", "cycle": 1 },
+    { "id": "R-8", "severity": "MEDIUM", "confidence": "CONFIRMED", "source": "code-review", "location": "tests/p5-buffer/remaining-scenarios.testcontainers.integration.spec.ts:240", "status": "fixed", "cycle": 1 },
+    { "id": "R-9", "severity": "MEDIUM", "confidence": "CONFIRMED", "source": "code-review", "location": "tests/p5-buffer/ci-and-terraform-config.spec.ts:12", "status": "open", "cycle": 1 },
+    { "id": "R-10", "severity": "LOW", "confidence": "CONFIRMED", "source": "code-review", "location": "infra/terraform/modules/aws_app/main.tf:607", "status": "fixed", "cycle": 1 },
+    { "id": "R-11", "severity": "LOW", "confidence": "CONFIRMED", "source": "code-review", "location": "infra/terraform/modules/runtime_docker/main.tf:236", "status": "fixed", "cycle": 1 }
+  ],
+  "stages": {
+    "baseline": { "status": "done" },
+    "spec": { "status": "done", "artifact": "spec.md", "ac_count": 13, "lint_passed": true },
+    "plan": { "status": "done", "artifact": "execution-plan.md", "task_count": 5, "wave_count": 3, "ac_traceability_ok": true },
+    "build": { "status": "done", "artifact": "build-log.md", "scope_check_ok": true, "suppression_hits_unjustified": 0 },
+    "test": { "status": "done", "artifact": "test-report.md", "verdict": "PASS", "fingerprint": "6532c812ab55ff260d5c61b8ac47d8b0bfa9e084", "new_failures_vs_baseline": 0 },
+    "review": { "status": "done", "artifact": "review-report.md", "verdict": "APPROVED", "fingerprint": "6532c812ab55ff260d5c61b8ac47d8b0bfa9e084", "reviewer": "b6a1acd5-32bc-4fa3-b4a0-3dce7542edd5", "security_review_ran": true },
+    "verify": { "status": "done", "artifact": "verify-report.md" },
+    "ship": { "status": "done", "artifact": "ship-summary.md", "delivery_state": "draft-pr-open", "pr_number": 5, "pr_warnings": [] },
+    "ticket_report": { "status": "posted", "artifact": "ticket-report.md", "task_id": "1100320000234984", "comment_id": "1100320000407024..1100320000407027", "checklist_id": "4 checklists updated", "posted_at": "2026-12-23T09:24:42+07:00", "error": "" }
+  },
+  "verification": {
+    "status": "VERIFIED",
+    "fingerprint": "6532c812ab55ff260d5c61b8ac47d8b0bfa9e084",
+    "head_commit": "3f1d7c3d38c22020215e7a1dadbc3df2e1ae320e",
+    "verified_at": "2026-12-23T09:21:31+07:00"
+  }
+}

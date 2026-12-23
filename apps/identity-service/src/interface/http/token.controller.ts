@@ -5,19 +5,23 @@ import {
   Get,
   Headers,
   HttpCode,
+  HttpException,
   HttpStatus,
   Inject,
+  Optional,
   Post,
+  Req,
   Res,
   UnauthorizedException,
 } from '@nestjs/common';
 import { Public } from '@bankrec/common';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import {
   IssueTokenUseCase,
   type TokenResponseDto,
 } from '../../application/issue-token.use-case.js';
 import { JWT_SIGNER_TOKEN, type JwtSignerPort } from '../../application/ports/jwt-signer.port.js';
+import { TOKEN_RATE_LIMITER_TOKEN, type TokenRateLimiter } from './token-rate-limiter.js';
 
 interface TokenRequestBody {
   grant_type?: unknown;
@@ -76,6 +80,7 @@ export class TokenController {
   constructor(
     @Inject(IssueTokenUseCase) private readonly issueToken: IssueTokenUseCase,
     @Inject(JWT_SIGNER_TOKEN) private readonly jwtSigner: JwtSignerPort,
+    @Optional() @Inject(TOKEN_RATE_LIMITER_TOKEN) private readonly rateLimiter?: TokenRateLimiter,
   ) {}
 
   @Post('oauth/token')
@@ -83,6 +88,7 @@ export class TokenController {
   async issueOAuthToken(
     @Headers('authorization') authorization: string | undefined,
     @Body() body: TokenRequestBody | undefined,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ): Promise<TokenResponseDto> {
     const basic = parseBasicAuthHeader(authorization);
@@ -100,6 +106,30 @@ export class TokenController {
 
     const clientId = basic ? basic.clientId : bodyClientId;
     const clientSecret = basic ? basic.clientSecret : bodyClientSecret;
+
+    if (this.rateLimiter) {
+      const callerIp = req.ip ?? req.socket?.remoteAddress ?? 'unknown';
+      const trimmedClient = clientId?.trim().slice(0, 128) ?? '';
+      // Dual-key enforcement (R-3): per-IP prevents random-client_id bcrypt CPU DoS,
+      // while per-(IP, client_id) prevents cross-IP global lockout of a known client_id.
+      const rateLimitKeys =
+        trimmedClient.length > 0
+          ? [`ip:${callerIp}`, `ip_client:${callerIp}:${trimmedClient}`]
+          : [`ip:${callerIp}`];
+      const decision = this.rateLimiter.consumeAll(rateLimitKeys);
+      res.setHeader('X-RateLimit-Limit', String(decision.limit));
+      res.setHeader('X-RateLimit-Remaining', String(decision.remaining));
+      if (!decision.allowed) {
+        res.setHeader('Retry-After', String(decision.retryAfterSeconds));
+        throw new HttpException(
+          {
+            title: 'Too Many Requests',
+            message: 'Token issuance rate limit exceeded; retry later',
+          },
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+    }
 
     const tokenResponse = await this.issueToken.execute({
       grantType: asOptionalString(body?.grant_type),

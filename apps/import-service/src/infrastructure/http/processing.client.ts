@@ -1,7 +1,7 @@
 import { Readable } from 'node:stream';
 import type { ReadableStream as NodeWebReadableStream } from 'node:stream/web';
 import { BadGatewayException, BadRequestException } from '@nestjs/common';
-import type { ErrorRowDto } from '@bankrec/contracts';
+import { CursorPagedErrorRowsDtoSchema, type CursorPagedErrorRowsDto } from '@bankrec/contracts';
 
 export const PROCESSING_CLIENT_TOKEN = Symbol('PROCESSING_HTTP_CLIENT');
 
@@ -11,12 +11,7 @@ export interface ProcessingClientOptions {
   readonly requestTimeoutMs?: number;
 }
 
-export interface ErrorRowsPageDto {
-  readonly jobId: string;
-  readonly items: readonly ErrorRowDto[];
-  readonly limit: number;
-  readonly nextCursor: string | null;
-}
+export type ErrorRowsPageDto = CursorPagedErrorRowsDto;
 
 export interface ProcessingErrorsClientPort {
   getErrorsPage(
@@ -94,7 +89,12 @@ export class ProcessingHttpClient implements ProcessingErrorsClientPort {
       throw new BadGatewayException('Processing service failed to return error rows');
     }
 
-    return (await response.json()) as ErrorRowsPageDto;
+    const rawJson: unknown = await response.json();
+    const parsed = CursorPagedErrorRowsDtoSchema.safeParse(rawJson);
+    if (!parsed.success) {
+      throw new BadGatewayException('Processing service returned an invalid error page payload');
+    }
+    return parsed.data;
   }
 
   async openErrorsNdjsonStream(

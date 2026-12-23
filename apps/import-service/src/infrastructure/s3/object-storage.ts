@@ -15,8 +15,8 @@ export interface S3ObjectStorageConfig {
   readonly endpoint?: string;
   readonly region: string;
   readonly bucket: string;
-  readonly accessKeyId: string;
-  readonly secretAccessKey: string;
+  readonly accessKeyId?: string;
+  readonly secretAccessKey?: string;
   readonly forcePathStyle?: boolean;
 }
 
@@ -51,15 +51,27 @@ export class S3ObjectStorage implements ObjectStoragePort {
   public readonly bucket: string;
 
   constructor(config: S3ObjectStorageConfig) {
+    const accessKeyId = config.accessKeyId?.trim();
+    const secretAccessKey = config.secretAccessKey?.trim();
+    if ((accessKeyId && !secretAccessKey) || (!accessKeyId && secretAccessKey)) {
+      throw new Error(
+        'Incomplete S3 credentials: accessKeyId and secretAccessKey must both be provided or both omitted',
+      );
+    }
+
     this.bucket = config.bucket;
     this.client = new S3Client({
       ...(config.endpoint ? { endpoint: config.endpoint } : {}),
       region: config.region,
-      forcePathStyle: config.forcePathStyle ?? true,
-      credentials: {
-        accessKeyId: config.accessKeyId,
-        secretAccessKey: config.secretAccessKey,
-      },
+      forcePathStyle: config.forcePathStyle ?? Boolean(config.endpoint),
+      ...(accessKeyId && secretAccessKey
+        ? {
+            credentials: {
+              accessKeyId,
+              secretAccessKey,
+            },
+          }
+        : {}),
     });
   }
 

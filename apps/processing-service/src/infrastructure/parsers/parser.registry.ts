@@ -7,6 +7,11 @@ import { XlsxFileParser } from './xlsx.parser.js';
 
 export const PARSER_REGISTRY_TOKEN = Symbol('PARSER_REGISTRY');
 
+export interface ParserRegistryOptions {
+  readonly zipLimits?: ZipBombLimits;
+  readonly csvMaxRecordBytes?: number;
+}
+
 /**
  * Strategy selector that detects CSV vs XLSX by magic bytes (never file extension)
  * and dispatches to the matching streaming FileParser implementation.
@@ -14,9 +19,19 @@ export const PARSER_REGISTRY_TOKEN = Symbol('PARSER_REGISTRY');
 export class ParserRegistry {
   private readonly parsers: Readonly<Record<SupportedFileType, FileParser>>;
 
-  constructor(zipLimits?: ZipBombLimits) {
+  constructor(zipLimitsOrOptions?: ZipBombLimits | ParserRegistryOptions) {
+    const isRegistryOpts =
+      zipLimitsOrOptions !== undefined &&
+      ('zipLimits' in zipLimitsOrOptions || 'csvMaxRecordBytes' in zipLimitsOrOptions);
+    const zipLimits = isRegistryOpts
+      ? zipLimitsOrOptions.zipLimits
+      : (zipLimitsOrOptions as ZipBombLimits | undefined);
+    const csvMaxRecordBytes = isRegistryOpts ? zipLimitsOrOptions.csvMaxRecordBytes : undefined;
+
     this.parsers = {
-      csv: new CsvFileParser(),
+      csv: new CsvFileParser(
+        csvMaxRecordBytes !== undefined ? { maxRecordBytes: csvMaxRecordBytes } : undefined,
+      ),
       xlsx: new XlsxFileParser(zipLimits),
     };
   }

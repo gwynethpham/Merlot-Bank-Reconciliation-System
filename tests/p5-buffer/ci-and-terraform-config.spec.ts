@@ -55,7 +55,7 @@ describe('P5-02..P5-04 CI, Dependabot & Terraform Configuration Contracts', () =
     expect(modVars).toContain('default     = "127.0.0.1"');
     expect(modVars).toContain('default     = "postgres:18"');
     expect(modVars).toContain('default     = "rabbitmq:4.2-management"');
-    expect(modVars).toContain('default     = "chrislusf/seaweedfs:latest"');
+    expect(modVars).toContain('default     = "chrislusf/seaweedfs:4.59"');
     expect(modVars).toContain('sensitive   = true');
     expect(modMain).toContain('/var/lib/postgresql');
     expect(modMain).toContain('/etc/rabbitmq/conf.d/20-bankrec.conf');
@@ -125,9 +125,12 @@ describe('P5-02..P5-04 CI, Dependabot & Terraform Configuration Contracts', () =
     const appMain = readRepoFile('infra/terraform/modules/aws_app/main.tf');
     const appVars = readRepoFile('infra/terraform/modules/aws_app/variables.tf');
     const stackVersions = readRepoFile('infra/terraform/modules/aws_stack/versions.tf');
+    const stackMain = readRepoFile('infra/terraform/modules/aws_stack/main.tf');
 
-    // R-1: aws_stack must not declare unused required_providers (TFLint recommended preset)
-    expect(stackVersions).not.toContain('required_providers');
+    // R-1: aws_stack declares required_providers only to accept and pass through the
+    // us_east_1 alias (CloudFront-scoped WAF) to aws_app via the module providers map.
+    expect(stackVersions).toContain('configuration_aliases = [aws.us_east_1]');
+    expect(stackMain).toContain('aws.us_east_1 = aws.us_east_1');
 
     // Network: S3 Gateway endpoint, private data tier, processing reachable only from import, confused-deputy guards (R-4)
     expect(netMain).toContain('resource "aws_vpc_endpoint" "s3"');
@@ -160,7 +163,7 @@ describe('P5-02..P5-04 CI, Dependabot & Terraform Configuration Contracts', () =
     expect(appMain).toContain('containerPath = "/tmp"');
     expect(appMain).toContain('actions   = ["s3:ListBucket"]');
     expect(appMain).toContain('variable = "aws:SourceAccount"');
-    expect(appMain).toContain('ignore_changes = [desired_count]');
+    expect(appMain).toContain('ignore_changes = [desired_count, task_definition]');
     expect(appMain).toContain('service_connect_configuration');
     expect(appMain).toContain('discovery_name = "processing-service"');
     expect(appMain).toContain('actions   = ["s3:GetObject"]');

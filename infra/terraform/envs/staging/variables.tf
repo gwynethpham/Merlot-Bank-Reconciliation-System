@@ -9,7 +9,16 @@ variable "image_tag" {
   type        = string
 }
 
-variable "acm_certificate_arn" {
-  description = "ACM TLS certificate ARN for the staging ALB."
+variable "custom_domain" {
+  description = "Optional custom API hostname for the staging CloudFront distribution. Leave empty to use the AWS-generated *.cloudfront.net domain (no Route 53 / external DNS needed)."
   type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "custom_domain_certificate_arn" {
+  description = "ACM certificate ARN in us-east-1 for custom_domain (DNS-validated via a CNAME at any DNS provider). Only used when custom_domain is set."
+  type        = string
+  default     = ""
+  nullable    = false
 }
