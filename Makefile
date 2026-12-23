@@ -1,4 +1,4 @@
-.PHONY: build typecheck lint test test-unit test-integration migrate compose-up compose-down infra-up infra-down
+.PHONY: build typecheck lint test test-unit test-integration migrate seed compose-up compose-down infra-up infra-down
 
 build:
 	pnpm build
@@ -21,8 +21,11 @@ test-integration:
 migrate:
 	pnpm migrate
 
+seed:
+	pnpm seed
+
 compose-up:
-	docker compose up --build -d --wait postgres rabbitmq seaweedfs && docker compose up --build --exit-code-from migrate migrate
+	docker compose up --build -d --wait
 
 compose-down:
 	docker compose down -v

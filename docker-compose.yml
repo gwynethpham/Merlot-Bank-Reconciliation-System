@@ -74,6 +74,168 @@ services:
       LEDGER_DB_USER: ${LEDGER_DB_USER:-ledger_svc}
       LEDGER_DB_PASSWORD: ${LEDGER_DB_PASSWORD:?LEDGER_DB_PASSWORD is required}
 
+  identity-service:
+    build:
+      context: .
+      dockerfile: apps/identity-service/Dockerfile
+    container_name: bankrec-local-identity-service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - '127.0.0.1:${IDENTITY_SERVICE_PORT:-3001}:3001'
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      IDENTITY_SERVICE_PORT: 3001
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-bankrec}
+      POSTGRES_SSL: ${POSTGRES_SSL:-false}
+      IDENTITY_DB_USER: ${IDENTITY_DB_USER:-identity_svc}
+      IDENTITY_DB_PASSWORD: ${IDENTITY_DB_PASSWORD:?IDENTITY_DB_PASSWORD is required}
+      JWT_PRIVATE_KEY_PEM: ${JWT_PRIVATE_KEY_PEM:-}
+      JWT_KEY_ID: ${JWT_KEY_ID:-bankrec-key-1}
+      JWT_ISSUER: ${JWT_ISSUER:-bankrec-identity}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-bankrec-api}
+      JWT_TTL_SECONDS: ${JWT_TTL_SECONDS:-900}
+      BCRYPT_COST: ${BCRYPT_COST:-10}
+      DEMO_CLIENT_ID: ${DEMO_CLIENT_ID:-demo-client}
+      DEMO_CLIENT_SECRET: ${DEMO_CLIENT_SECRET:-demo-secret-change-me}
+      DEMO_CLIENT_SCOPES: ${DEMO_CLIENT_SCOPES:-imports:write imports:read}
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3001/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  processing-service:
+    build:
+      context: .
+      dockerfile: apps/processing-service/Dockerfile
+    container_name: bankrec-local-processing-service
+    restart: unless-stopped
+    stop_grace_period: 30s
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    # Internal-only service: reachable only on the Docker network (:3003), never published to host.
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      PROCESSING_SERVICE_PORT: 3003
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-bankrec}
+      POSTGRES_SSL: ${POSTGRES_SSL:-false}
+      LEDGER_DB_USER: ${LEDGER_DB_USER:-ledger_svc}
+      LEDGER_DB_PASSWORD: ${LEDGER_DB_PASSWORD:?LEDGER_DB_PASSWORD is required}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-bankrec}:${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD is required}@rabbitmq:5672
+      S3_ENDPOINT: http://seaweedfs:8333
+      S3_REGION: ${S3_REGION:-ap-southeast-1}
+      S3_BUCKET: ${S3_BUCKET:-bankrec-imports}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?S3_ACCESS_KEY is required}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?S3_SECRET_KEY is required}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN is required}
+      BATCH_SIZE: ${BATCH_SIZE:-10000}
+      PREFETCH: ${PREFETCH:-1}
+      LEASE_DURATION_MS: ${LEASE_DURATION_MS:-120000}
+      OUTBOX_POLL_MS: ${OUTBOX_POLL_MS:-500}
+      OUTBOX_BATCH: ${OUTBOX_BATCH:-50}
+      XLSX_MAX_UNCOMPRESSED_BYTES: ${XLSX_MAX_UNCOMPRESSED_BYTES:-524288000}
+      XLSX_MAX_ENTRIES: ${XLSX_MAX_ENTRIES:-1000}
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3003/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  import-service:
+    build:
+      context: .
+      dockerfile: apps/import-service/Dockerfile
+    container_name: bankrec-local-import-service
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      identity-service:
+        condition: service_healthy
+      processing-service:
+        condition: service_healthy
+    ports:
+      - '127.0.0.1:${IMPORT_SERVICE_PORT:-3002}:3002'
+    environment:
+      NODE_ENV: ${NODE_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      IMPORT_SERVICE_PORT: 3002
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-bankrec}
+      POSTGRES_SSL: ${POSTGRES_SSL:-false}
+      IMPORT_DB_USER: ${IMPORT_DB_USER:-import_svc}
+      IMPORT_DB_PASSWORD: ${IMPORT_DB_PASSWORD:?IMPORT_DB_PASSWORD is required}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-bankrec}:${RABBITMQ_PASSWORD:?RABBITMQ_PASSWORD is required}@rabbitmq:5672
+      S3_ENDPOINT: http://seaweedfs:8333
+      S3_REGION: ${S3_REGION:-ap-southeast-1}
+      S3_BUCKET: ${S3_BUCKET:-bankrec-imports}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?S3_ACCESS_KEY is required}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?S3_SECRET_KEY is required}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-true}
+      JWKS_URI: http://identity-service:3001/.well-known/jwks.json
+      JWT_ISSUER: ${JWT_ISSUER:-bankrec-identity}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-bankrec-api}
+      AUTH_DISABLED: ${AUTH_DISABLED:-false}
+      PROCESSING_SERVICE_URL: http://processing-service:3003
+      INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:?INTERNAL_API_TOKEN is required}
+      MAX_FILE_SIZE: ${MAX_FILE_SIZE:-524288000}
+      RATE_LIMIT_MAX: ${RATE_LIMIT_MAX:-60}
+      RATE_LIMIT_WINDOW_MS: ${RATE_LIMIT_WINDOW_MS:-60000}
+      OUTBOX_POLL_MS: ${OUTBOX_POLL_MS:-500}
+      OUTBOX_BATCH: ${OUTBOX_BATCH:-50}
+      UPLOAD_TIMEOUT_MS: ${UPLOAD_TIMEOUT_MS:-1800000}
+      IDEMPOTENCY_TTL_MS: ${IDEMPOTENCY_TTL_MS:-86400000}
+      REAPER_INTERVAL_MS: ${REAPER_INTERVAL_MS:-60000}
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3002/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
 volumes:
   bankrec_local_pg:
   bankrec_local_rabbitmq:
