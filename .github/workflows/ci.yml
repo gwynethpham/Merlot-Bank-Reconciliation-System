@@ -100,7 +100,7 @@ jobs:
         run: docker compose build
 
       - name: Scan identity-service image with Trivy
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: bankrec-identity-service
           scan-type: image
@@ -109,7 +109,7 @@ jobs:
           exit-code: '1'
 
       - name: Scan import-service image with Trivy
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: bankrec-import-service
           scan-type: image
@@ -118,7 +118,7 @@ jobs:
           exit-code: '1'
 
       - name: Scan processing-service image with Trivy
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: bankrec-processing-service
           scan-type: image
@@ -127,7 +127,7 @@ jobs:
           exit-code: '1'
 
       - name: Scan migrate image with Trivy
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: bankrec-migrate
           scan-type: image
@@ -171,7 +171,7 @@ jobs:
           tflint --recursive --chdir=infra/terraform
 
       - name: Scan Terraform configs with Trivy
-        uses: aquasecurity/trivy-action@0.30.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: config
           scan-ref: infra/terraform
