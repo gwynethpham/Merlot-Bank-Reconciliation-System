@@ -1,4 +1,4 @@
-.PHONY: build typecheck lint test test-unit test-integration migrate seed compose-up compose-down infra-up infra-down
+.PHONY: build typecheck lint test test-unit test-integration test-testcontainers migrate seed demo compose-up compose-down infra-up infra-down
 
 build:
 	pnpm build
@@ -18,11 +18,17 @@ test-unit:
 test-integration:
 	pnpm test:integration
 
+test-testcontainers:
+	pnpm test:testcontainers
+
 migrate:
 	pnpm migrate
 
 seed:
 	pnpm seed
+
+demo:
+	./scripts/demo.sh
 
 compose-up:
 	docker compose up --build -d --wait

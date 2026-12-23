@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars (git-ignored) before running `make infra-up`.
+# Values match .env.example so `make migrate && pnpm start:dev` connects out of the box.
+# NEVER commit terraform.tfvars or production credentials.
+
+postgres_password = "local_dev_postgres_password"
+rabbitmq_password = "local_dev_rabbitmq_password"
+s3_access_key     = "local_dev_s3_access_key"
+s3_secret_key     = "local_dev_s3_secret_key"

@@ -16,9 +16,11 @@
     "test": "NODE_OPTIONS=--experimental-vm-modules jest",
     "test:unit": "NODE_OPTIONS=--experimental-vm-modules jest --testPathIgnorePatterns=\\.integration\\.spec\\.ts$",
     "test:integration": "NODE_OPTIONS=--experimental-vm-modules jest --testPathPatterns=\\.integration\\.spec\\.ts$ --runInBand",
+    "test:testcontainers": "NODE_OPTIONS=--experimental-vm-modules jest --testPathPatterns=\\.testcontainers\\.integration\\.spec\\.ts$ --runInBand",
     "start:dev": "pnpm --parallel --filter './apps/*' start:dev",
     "migrate": "tsx scripts/migrate.ts",
-    "seed": "tsx scripts/seed-identity.ts"
+    "seed": "tsx scripts/seed-identity.ts",
+    "generate-sample": "tsx scripts/generate-sample.ts"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
@@ -46,12 +48,14 @@
     "dotenv": "^16.4.7",
     "eslint": "^10.17.0",
     "eslint-config-prettier": "^10.1.5",
+    "exceljs": "^4.4.0",
     "jest": "^30.5.2",
     "jose": "^6.3.1",
     "prettier": "^3.10.3",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.2",
     "supertest": "^7.1.0",
+    "testcontainers": "^12.2.3",
     "ts-jest": "^29.4.15",
     "tsx": "^4.23.16",
     "typescript": "~5.9.3",

@@ -7,7 +7,12 @@ export {
   type ValidatedTransaction,
   type RowValidationResult,
 } from './types.js';
-export { parseTransactionDate, type DateParseResult } from './date.js';
+export {
+  parseTransactionDate,
+  resolveExcelSerialWallClock,
+  type DateParseResult,
+  type ExcelWallClockParts,
+} from './date.js';
 export {
   MAX_BIGINT,
   MIN_BIGINT,

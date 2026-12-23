@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -14,6 +14,14 @@ export const MigrationEnvSchema = z.object({
   POSTGRES_DB: z.string().min(1).default('bankrec'),
   POSTGRES_USER: z.string().min(1).default('postgres'),
   POSTGRES_PASSWORD: z.string().min(1),
+  POSTGRES_SSL: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  POSTGRES_SSL_CA_PATH: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
   IDENTITY_DB_USER: z.string().regex(PG_IDENTIFIER_REGEX).default('identity_svc'),
   IDENTITY_DB_PASSWORD: z.string().min(1),
   IMPORT_DB_USER: z.string().regex(PG_IDENTIFIER_REGEX).default('import_svc'),
@@ -23,6 +31,10 @@ export const MigrationEnvSchema = z.object({
 });
 
 export type MigrationConfig = z.infer<typeof MigrationEnvSchema>;
+export type MigrationRunInput = Omit<MigrationConfig, 'POSTGRES_SSL' | 'POSTGRES_SSL_CA_PATH'> & {
+  readonly POSTGRES_SSL?: boolean;
+  readonly POSTGRES_SSL_CA_PATH?: string | undefined;
+};
 
 interface ServiceMigrationSpec {
   readonly schema: 'identity' | 'import' | 'ledger';
@@ -75,7 +87,7 @@ async function ensureRoleWithPassword(
 
 async function configureSchemaRoleIsolation(
   client: Client,
-  config: MigrationConfig,
+  config: MigrationRunInput,
 ): Promise<string[]> {
   const roleMap: ReadonlyArray<{
     schema: 'identity' | 'import' | 'ledger';
@@ -153,15 +165,21 @@ async function configureSchemaRoleIsolation(
 }
 
 export async function runMigrations(
-  config: MigrationConfig,
+  config: MigrationRunInput,
   repoRoot: string,
 ): Promise<MigrationRunResult> {
+  const ca =
+    config.POSTGRES_SSL && config.POSTGRES_SSL_CA_PATH
+      ? readFileSync(config.POSTGRES_SSL_CA_PATH, 'utf8')
+      : undefined;
+
   const client = new Client({
     host: config.POSTGRES_HOST,
     port: config.POSTGRES_PORT,
     database: config.POSTGRES_DB,
     user: config.POSTGRES_USER,
     password: config.POSTGRES_PASSWORD,
+    ...(config.POSTGRES_SSL ? { ssl: { rejectUnauthorized: true, ...(ca ? { ca } : {}) } } : {}),
   });
 
   await client.connect();

@@ -20,6 +20,7 @@ import {
   JwtAuthGuard,
   LoggingModule,
   MESSAGE_BUS_TOKEN,
+  MetricsModule,
   OutboxRelay,
   ProblemDetailsExceptionFilter,
   createPostgresHealthIndicator,
@@ -56,7 +57,10 @@ import { IMPORT_PG_POOL_TOKEN, createImportPgPool } from './infrastructure/postg
 import { S3ObjectStorage } from './infrastructure/s3/object-storage.js';
 import { EventsConsumer } from './interface/consumers/events.consumer.js';
 import { ImportsController, RATE_LIMITER_TOKEN } from './interface/http/imports.controller.js';
-import { PerClientRateLimiter } from './interface/http/rate-limiter.js';
+import {
+  PostgresPerClientRateLimiter,
+  type UploadRateLimiterPort,
+} from './interface/http/rate-limiter.js';
 import { ImportReaperJob } from './interface/jobs/reaper.js';
 
 export const IMPORT_OUTBOX_RELAY_TOKEN = Symbol('IMPORT_OUTBOX_RELAY');
@@ -72,14 +76,27 @@ export const ImportServiceEnvSchema = BaseServiceEnvSchema.extend({
     .enum(['true', 'false'])
     .default('false')
     .transform((v) => v === 'true'),
+  POSTGRES_SSL_CA_PATH: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
   IMPORT_DB_USER: z.string().min(1).default('import_svc'),
   IMPORT_DB_PASSWORD: z.string().min(1),
   RABBITMQ_URL: z.string().min(1),
-  S3_ENDPOINT: z.string().optional(),
+  S3_ENDPOINT: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
   S3_REGION: z.string().min(1).default('ap-southeast-1'),
   S3_BUCKET: z.string().min(1).default('bankrec-imports'),
-  S3_ACCESS_KEY: z.string().min(1),
-  S3_SECRET_KEY: z.string().min(1),
+  S3_ACCESS_KEY: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
+  S3_SECRET_KEY: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
   S3_FORCE_PATH_STYLE: z
     .enum(['true', 'false'])
     .default('true')
@@ -131,6 +148,22 @@ export const ImportServiceEnvSchema = BaseServiceEnvSchema.extend({
       code: 'custom',
       path: ['AUTH_DISABLED'],
       message: 'AUTH_DISABLED=true is forbidden when NODE_ENV=production',
+    });
+  }
+  const hasAccessKey = Boolean(data.S3_ACCESS_KEY);
+  const hasSecretKey = Boolean(data.S3_SECRET_KEY);
+  if (hasAccessKey !== hasSecretKey) {
+    ctx.addIssue({
+      code: 'custom',
+      path: hasAccessKey ? ['S3_SECRET_KEY'] : ['S3_ACCESS_KEY'],
+      message: 'S3_ACCESS_KEY and S3_SECRET_KEY must both be provided or both omitted',
+    });
+  }
+  if (data.S3_ENDPOINT && (!hasAccessKey || !hasSecretKey)) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['S3_ACCESS_KEY'],
+      message: 'S3_ACCESS_KEY and S3_SECRET_KEY are required when S3_ENDPOINT is set',
     });
   }
 });
@@ -190,6 +223,12 @@ export class AppModule {
           service: 'import-service',
           level: env['LOG_LEVEL'] ?? 'info',
         }),
+        MetricsModule.forRoot({
+          service: 'import-service',
+          ...(env['METRICS_INTERNAL_TOKEN']
+            ? { internalToken: env['METRICS_INTERNAL_TOKEN'] }
+            : {}),
+        }),
       ],
       controllers: [HealthController, ImportsController],
       providers: [
@@ -223,6 +262,7 @@ export class AppModule {
               user: config.IMPORT_DB_USER,
               password: config.IMPORT_DB_PASSWORD,
               ssl: config.POSTGRES_SSL,
+              ...(config.POSTGRES_SSL_CA_PATH ? { sslCaPath: config.POSTGRES_SSL_CA_PATH } : {}),
             }),
         },
         {
@@ -233,21 +273,22 @@ export class AppModule {
               ...(config.S3_ENDPOINT ? { endpoint: config.S3_ENDPOINT } : {}),
               region: config.S3_REGION,
               bucket: config.S3_BUCKET,
-              accessKeyId: config.S3_ACCESS_KEY,
-              secretAccessKey: config.S3_SECRET_KEY,
+              ...(config.S3_ACCESS_KEY ? { accessKeyId: config.S3_ACCESS_KEY } : {}),
+              ...(config.S3_SECRET_KEY ? { secretAccessKey: config.S3_SECRET_KEY } : {}),
               forcePathStyle: config.S3_FORCE_PATH_STYLE,
             }),
         },
         {
           provide: HEALTH_INDICATORS_TOKEN,
-          inject: [IMPORT_PG_POOL_TOKEN, OBJECT_STORAGE_TOKEN, ENV_CONFIG_TOKEN],
+          inject: [IMPORT_PG_POOL_TOKEN, OBJECT_STORAGE_TOKEN, ENV_CONFIG_TOKEN, MESSAGE_BUS_TOKEN],
           useFactory: (
             pool: Pool,
             storage: S3ObjectStorage,
             config: ImportServiceEnv,
+            messageBus: MessageBus,
           ): readonly HealthIndicator[] => [
             createPostgresHealthIndicator(pool),
-            createRabbitMqHealthIndicator(config.RABBITMQ_URL),
+            createRabbitMqHealthIndicator(config.ENABLE_WORKERS ? messageBus : config.RABBITMQ_URL),
             createS3HealthIndicator(storage.client, storage.bucket),
           ],
         },
@@ -276,9 +317,9 @@ export class AppModule {
         },
         {
           provide: RATE_LIMITER_TOKEN,
-          inject: [ENV_CONFIG_TOKEN],
-          useFactory: (config: ImportServiceEnv): PerClientRateLimiter =>
-            new PerClientRateLimiter({
+          inject: [IMPORT_PG_POOL_TOKEN, ENV_CONFIG_TOKEN],
+          useFactory: (pool: Pool, config: ImportServiceEnv): UploadRateLimiterPort =>
+            new PostgresPerClientRateLimiter(pool, {
               maxRequests: config.RATE_LIMIT_MAX,
               windowMs: config.RATE_LIMIT_WINDOW_MS,
             }),

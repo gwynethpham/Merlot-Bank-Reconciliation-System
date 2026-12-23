@@ -16,6 +16,7 @@ import {
   HealthController,
   HealthService,
   LoggingModule,
+  MetricsModule,
   ProblemDetailsExceptionFilter,
   createPostgresHealthIndicator,
   type HealthIndicator,
@@ -33,6 +34,7 @@ import { PostgresOAuthClientRepository } from './infrastructure/postgres/oauth-c
 import { IDENTITY_PG_POOL_TOKEN, createIdentityPgPool } from './infrastructure/postgres/pg.pool.js';
 import { seedDemoClient } from './infrastructure/seed/seed-demo-client.js';
 import { TokenController } from './interface/http/token.controller.js';
+import { TOKEN_RATE_LIMITER_TOKEN, TokenRateLimiter } from './interface/http/token-rate-limiter.js';
 
 export const IdentityServiceEnvSchema = BaseServiceEnvSchema.extend({
   IDENTITY_SERVICE_PORT: z.coerce.number().int().min(1).max(65535).default(3001),
@@ -43,6 +45,10 @@ export const IdentityServiceEnvSchema = BaseServiceEnvSchema.extend({
     .enum(['true', 'false'])
     .default('false')
     .transform((v) => v === 'true'),
+  POSTGRES_SSL_CA_PATH: z
+    .string()
+    .optional()
+    .transform((v) => (v && v.trim().length > 0 ? v.trim() : undefined)),
   IDENTITY_DB_USER: z.string().min(1).default('identity_svc'),
   IDENTITY_DB_PASSWORD: z.string().min(1),
   JWT_PRIVATE_KEY_PEM: z.string().optional(),
@@ -51,6 +57,8 @@ export const IdentityServiceEnvSchema = BaseServiceEnvSchema.extend({
   JWT_AUDIENCE: z.string().min(1).default('bankrec-api'),
   JWT_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(900),
   BCRYPT_COST: z.coerce.number().int().min(4).max(14).default(10),
+  TOKEN_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(60),
+  TOKEN_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(60_000),
   DEMO_CLIENT_ID: z.string().optional(),
   DEMO_CLIENT_SECRET: z.string().optional(),
   DEMO_CLIENT_SCOPES: z.string().default('imports:write imports:read'),
@@ -120,6 +128,12 @@ export class AppModule {
           service: 'identity-service',
           level: env['LOG_LEVEL'] ?? 'info',
         }),
+        MetricsModule.forRoot({
+          service: 'identity-service',
+          ...(env['METRICS_INTERNAL_TOKEN']
+            ? { internalToken: env['METRICS_INTERNAL_TOKEN'] }
+            : {}),
+        }),
       ],
       controllers: [HealthController, TokenController],
       providers: [
@@ -138,6 +152,7 @@ export class AppModule {
               user: config.IDENTITY_DB_USER,
               password: config.IDENTITY_DB_PASSWORD,
               ssl: config.POSTGRES_SSL,
+              ...(config.POSTGRES_SSL_CA_PATH ? { sslCaPath: config.POSTGRES_SSL_CA_PATH } : {}),
             }),
         },
         {
@@ -166,6 +181,15 @@ export class AppModule {
               ttlSeconds: config.JWT_TTL_SECONDS,
               nodeEnv: config.NODE_ENV,
               logger: logger.raw,
+            }),
+        },
+        {
+          provide: TOKEN_RATE_LIMITER_TOKEN,
+          inject: [ENV_CONFIG_TOKEN],
+          useFactory: (config: IdentityServiceEnv): TokenRateLimiter =>
+            new TokenRateLimiter({
+              maxRequests: config.TOKEN_RATE_LIMIT_MAX,
+              windowMs: config.TOKEN_RATE_LIMIT_WINDOW_MS,
             }),
         },
         IssueTokenUseCase,

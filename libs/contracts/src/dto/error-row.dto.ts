@@ -30,6 +30,16 @@ export const ErrorRowDtoSchema = z.object({
 
 export type ErrorRowDto = z.infer<typeof ErrorRowDtoSchema>;
 
+export const CursorPagedErrorRowsDtoSchema = z.object({
+  jobId: z.uuid(),
+  fileName: z.string().min(1).optional(),
+  items: z.array(ErrorRowDtoSchema),
+  limit: z.number().int().min(1).max(1000),
+  nextCursor: z.string().nullable(),
+});
+
+export type CursorPagedErrorRowsDto = z.infer<typeof CursorPagedErrorRowsDtoSchema>;
+
 export const PagedErrorRowsDtoSchema = z.object({
   jobId: z.uuid(),
   items: z.array(ErrorRowDtoSchema),

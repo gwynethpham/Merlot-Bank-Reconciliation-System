@@ -4,6 +4,7 @@ import {
   commandMessageId,
   type ProcessRequestedEnvelope,
 } from '@bankrec/contracts';
+import ExcelJS from 'exceljs';
 import type { Pool } from 'pg';
 import type {
   BatchWriteInput,
@@ -225,6 +226,55 @@ describe('P2-06 Command Processing: 10k CSV, 2-Sheet XLSX, Resume Across Sheet B
       '2:5',
       '2:6',
     ]);
+  });
+
+  it('AC-4: fails an XLSX with a missing later header before committing any ledger rows', async () => {
+    const workbook = new ExcelJS.Workbook();
+    const firstSheet = workbook.addWorksheet('Transactions');
+    firstSheet.addRow(['date', 'content', 'amount', 'type']);
+    for (let index = 0; index < 3; index += 1) {
+      firstSheet.addRow(['21/03/2020 10:20:11', 'Valid deposit', 100000, 'Deposit']);
+      firstSheet.addRow(['31/02/2020 10:20:11', 'Invalid deposit', 100000, 'Deposit']);
+    }
+    workbook.addWorksheet('Blank');
+    workbook.addWorksheet('Missing type').addRow(['date', 'content', 'amount']);
+
+    const jobId = newJobId();
+    createdJobIds.push(jobId);
+    const storageKey = `imports/${jobId}/source`;
+    await uploadTestObject(storageKey, Buffer.from(await workbook.xlsx.writeBuffer()));
+    const useCase = new ProcessImportUseCase(jobRepo, batchWriter, objectReader, parserRegistry, {
+      batchSize: 2,
+      leaseDurationMs: 120_000,
+    });
+    const disposition = await useCase.execute(
+      buildCommandEnvelope(jobId, 'missing-later-header.xlsx', storageKey),
+      { workerId: 'worker-xlsx-header', shouldStop: () => false },
+    );
+
+    const job = await pool.query(
+      `SELECT status, failure_reason, valid_rows, invalid_rows
+       FROM ledger.processing_jobs WHERE job_id = $1`,
+      [jobId],
+    );
+    const counts = await pool.query(
+      `SELECT
+       (SELECT count(*) FROM ledger.transactions WHERE job_id = $1) AS transactions,
+       (SELECT count(*) FROM ledger.row_errors WHERE job_id = $1) AS row_errors`,
+      [jobId],
+    );
+    const failureEvents = await pool.query(
+      `SELECT payload->'payload'->>'failureReason' AS reason
+       FROM ledger.outbox WHERE payload->>'correlationId' = $1 AND routing_key = $2`,
+      [jobId, ROUTING_KEYS.PROCESS_FAILED],
+    );
+
+    expect(disposition).toBe('ACK');
+    expect(counts.rows).toEqual([{ transactions: '0', row_errors: '0' }]);
+    expect(job.rows).toEqual([
+      { status: 'FAILED', failure_reason: 'INVALID_HEADER', valid_rows: '0', invalid_rows: '0' },
+    ]);
+    expect(failureEvents.rows).toEqual([{ reason: 'INVALID_HEADER' }]);
   });
 
   it('AC-17: marks corrupt/bad-header/legacy-.xls files FAILED immediately and acks without redelivery', async () => {
