@@ -1,0 +1,134 @@
+{
+  "schema_version": "1.2",
+  "feature": "p6-could-have",
+  "title": "Phase 6 — Could-have (T3): VPS dev env, queue metrics + alarms + WAF, bootstrap + CD pipelines, Prometheus metrics, and presigned multipart design",
+  "mode": "auto",
+  "mode_escalated": "",
+  "publish_authorized": true,
+  "status": "completed",
+  "blocked_reason": "",
+  "current_stage": "done",
+  "created_at": "2026-12-23T03:22:00Z",
+  "updated_at": "2026-12-23T07:27:00Z",
+  "source": {
+    "type": "clickup",
+    "id": "1100320000234985",
+    "url": "https://app.clickup.com/1100320000031059/v/l/li/1100320000234985",
+    "tasks": [
+      { "key": "P6-01", "id": "z8qgvcru2c", "title": "[P6-01] envs/dev: VPS via Docker over SSH + Caddy TLS" },
+      { "key": "P6-02", "id": "z8qgvcru2e", "title": "[P6-02] aws_queue_metrics Lambda + CloudWatch alarms + WAF" },
+      { "key": "P6-03", "id": "z8qgvcru2f", "title": "[P6-03] Bootstrap (state bucket, GitHub OIDC roles) + deploy pipelines" },
+      { "key": "P6-04", "id": "z8qgvcru2j", "title": "[P6-04] Prometheus metrics" },
+      { "key": "P6-05", "id": "z8qgvcru2k", "title": "[P6-05] Presigned multipart upload flow (design)" }
+    ]
+  },
+  "git": {
+    "base_commit": "dc5f3cd2df3691709e75901d8b6968a8c21be2a1",
+    "branch": "feat/p6-could-have",
+    "head_commit": "f66bc3a93da4e863bebead810a1e8485eeb60e27",
+    "pr_url": "https://github.com/gwynethpham/Merlot-Bank-Reconciliation-System-/pull/6"
+  },
+  "preflight": {
+    "dirty_files": ["AGENTS.md", "CLAUDE.md", "history/"]
+  },
+  "commands": {
+    "build": "pnpm build",
+    "typecheck": "pnpm typecheck",
+    "lint": "pnpm lint",
+    "format": "pnpm format:check",
+    "test": "pnpm test:unit",
+    "test_targeted": "NODE_OPTIONS=--experimental-vm-modules pnpm jest tests/p6-could-have/ libs/common/src/__tests__/metrics.spec.ts",
+    "terraform": "terraform fmt -check -recursive infra/terraform && terraform validate (local, dev, staging, production, bootstrap)",
+    "e2e": ""
+  },
+  "baseline": {
+    "captured_at": "2026-12-23T03:23:21Z",
+    "results": {
+      "typecheck": { "exit_code": 0, "errors": 0, "log": "logs/baseline-typecheck.log" },
+      "lint": { "exit_code": 0, "errors": 0, "log": "logs/baseline-lint.log" },
+      "test": { "exit_code": 0, "passed": 48, "failed": 0, "log": "logs/baseline-unit.log" },
+      "tf_fmt": { "exit_code": 0, "errors": 0, "log": "logs/baseline-tf-fmt.log" }
+    },
+    "preexisting_failures": [],
+    "not_run": []
+  },
+  "assumptions": [],
+  "budgets": {
+    "build_heal_per_task": 3,
+    "test_heal_per_run": 3,
+    "review_remediation_cycles": 2,
+    "build_reentries": 4
+  },
+  "counters": {
+    "build_heal_attempts": 4,
+    "test_heal_attempts": 1,
+    "review_remediation_cycles": 1,
+    "build_reentries": 1
+  },
+  "findings": [],
+  "stages": {
+    "baseline": {
+      "status": "done"
+    },
+    "spec": {
+      "status": "done",
+      "artifact": "spec.md",
+      "ac_count": 14,
+      "lint_passed": true
+    },
+    "plan": {
+      "status": "done",
+      "artifact": "execution-plan.md",
+      "task_count": 6,
+      "wave_count": 4,
+      "ac_traceability_ok": true
+    },
+    "build": {
+      "status": "done",
+      "artifact": "build-log.md",
+      "scope_check_ok": true,
+      "suppression_hits_unjustified": 0
+    },
+    "test": {
+      "status": "done",
+      "artifact": "test-report.md",
+      "verdict": "PASS",
+      "fingerprint": "1897b6d1c2d175c0d0c3063e7aea690ae2e95847",
+      "new_failures_vs_baseline": 0
+    },
+    "review": {
+      "status": "done",
+      "artifact": "review-report.md",
+      "verdict": "APPROVED",
+      "fingerprint": "1897b6d1c2d175c0d0c3063e7aea690ae2e95847",
+      "reviewer": "subagent",
+      "security_review_ran": true
+    },
+    "verify": {
+      "status": "done",
+      "artifact": "verify-report.md"
+    },
+    "ship": {
+      "status": "done",
+      "artifact": "ship-summary.md",
+      "delivery_state": "draft-pr-open",
+      "pr_number": 6,
+      "pr_warnings": []
+    },
+    "ticket_report": {
+      "status": "done",
+      "artifact": "ticket-report.md",
+      "task_id": "1100320000234985",
+      "comment_id": "1100320000408072,1100320000408075,1100320000408076,1100320000408077,1100320000408078",
+      "checklist_id": "752b1d2e-e2a3-485c-9960-f028a48f04a6",
+      "posted_at": "2026-12-23T07:26:46Z",
+      "error": ""
+    }
+  },
+  "verification": {
+    "status": "VERIFIED",
+    "fingerprint": "1897b6d1c2d175c0d0c3063e7aea690ae2e95847",
+    "head_commit": "f66bc3a93da4e863bebead810a1e8485eeb60e27",
+    "verified_at": "2026-12-23T07:20:00Z"
+  }
+}

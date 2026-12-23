@@ -9,8 +9,23 @@ output "s3_vpc_endpoint_id" {
 }
 
 output "alb_dns_name" {
-  description = "Public ALB DNS name."
+  description = "Internal ALB DNS name (VPC-only; CloudFront VPC origin target)."
   value       = module.app.alb_dns_name
+}
+
+output "cloudfront_distribution_id" {
+  description = "CloudFront distribution ID fronting the internal ALB."
+  value       = module.app.cloudfront_distribution_id
+}
+
+output "cloudfront_domain_name" {
+  description = "AWS-generated CloudFront domain name (dxxxx.cloudfront.net)."
+  value       = module.app.cloudfront_domain_name
+}
+
+output "api_base_url" {
+  description = "Public HTTPS base URL for API clients."
+  value       = module.app.api_base_url
 }
 
 output "ecs_cluster_name" {

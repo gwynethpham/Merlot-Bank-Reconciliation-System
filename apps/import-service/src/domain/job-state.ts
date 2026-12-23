@@ -50,7 +50,8 @@ export function isConfirmIdempotent(status: ImportJobStatus): boolean {
     status === 'QUEUED' ||
     status === 'PROCESSING' ||
     status === 'COMPLETED' ||
-    status === 'COMPLETED_WITH_ERRORS'
+    status === 'COMPLETED_WITH_ERRORS' ||
+    status === 'FAILED'
   );
 }
 

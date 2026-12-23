@@ -9,9 +9,8 @@ terraform {
   }
 
   backend "s3" {
-    bucket       = "bankrec-tfstate-<account-id>"
+    # Bucket and region supplied via -backend-config at terraform init (P7-19).
     key          = "dev/terraform.tfstate"
-    region       = "ap-southeast-1"
     encrypt      = true
     use_lockfile = true
   }
@@ -33,10 +32,14 @@ module "runtime" {
   enable_tls             = true
   domain                 = var.domain
 
-  postgres_password = var.postgres_password
-  rabbitmq_password = var.rabbitmq_password
-  s3_access_key     = var.s3_access_key
-  s3_secret_key     = var.s3_secret_key
+  postgres_password        = var.postgres_password
+  rabbitmq_password        = var.rabbitmq_password
+  s3_access_key            = var.s3_access_key
+  s3_secret_key            = var.s3_secret_key
+  s3_processing_access_key = var.s3_processing_access_key
+  s3_processing_secret_key = var.s3_processing_secret_key
+  enable_internal_tls      = var.enable_internal_tls
+  internal_tls_cert_dir    = var.internal_tls_cert_dir
 
   app_env_overrides = {
     identity-service = [

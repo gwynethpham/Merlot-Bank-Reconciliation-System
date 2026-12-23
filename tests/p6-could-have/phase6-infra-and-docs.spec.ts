@@ -121,7 +121,10 @@ describe('Phase 6 — Could-have (T3) Infrastructure, CI/CD, Metrics Wiring & De
     expect(appMain).toContain('AWSManagedRulesCommonRuleSet');
     expect(appMain).toContain('name = "SizeRestrictions_BODY"');
     expect(appMain).toContain('AWSManagedRulesKnownBadInputsRuleSet');
-    expect(appMain).toContain('resource "aws_wafv2_web_acl_association" "public"');
+    // WAF is CLOUDFRONT-scoped in us-east-1 and attached via the distribution's web_acl_id (no regional ALB association)
+    expect(appMain).toContain('scope       = "CLOUDFRONT"');
+    expect(appMain).toContain('provider    = aws.us_east_1');
+    expect(appMain).not.toContain('resource "aws_wafv2_web_acl_association" "public"');
     expect(appMain).toContain('resource "aws_cloudwatch_log_resource_policy" "waf"');
     expect(appMain).toContain('delivery.logs.amazonaws.com');
     expect(appMain).toContain('resource "aws_wafv2_web_acl_logging_configuration" "public"');
@@ -147,6 +150,7 @@ describe('Phase 6 — Could-have (T3) Infrastructure, CI/CD, Metrics Wiring & De
     expect(main).toContain('token.actions.githubusercontent.com:aud');
     expect(main).toContain('token.actions.githubusercontent.com:sub');
     expect(main).toContain('resource "aws_iam_role" "github_plan"');
+    expect(main).toContain('resource "aws_iam_role" "github_provision"');
     expect(main).toContain('resource "aws_iam_role" "github_deploy"');
     expect(main).toContain('environment:dev');
     expect(main).toContain('environment:staging');
@@ -206,10 +210,12 @@ describe('Phase 6 — Could-have (T3) Infrastructure, CI/CD, Metrics Wiring & De
       expect(ci).toContain(root);
     }
 
-    // R-10: unified STAGING_ACM_CERT_ARN & PRODUCTION_ACM_CERT_ARN across plan & deploy workflows
-    expect(planWf).toContain('STAGING_ACM_CERT_ARN');
-    expect(planWf).toContain('PRODUCTION_ACM_CERT_ARN');
+    // R-10 & P7-13: CloudFront edge needs no ACM ARN; optional custom-domain vars; credentialless PR validate + trusted dispatch plan
+    expect(planWf).not.toContain('ACM_CERT_ARN');
+    expect(planWf).toContain('STAGING_CUSTOM_DOMAIN');
+    expect(planWf).toContain('PRODUCTION_CLOUDFRONT_CERT_ARN');
     expect(planWf).toContain('pull_request:');
+    expect(planWf).toContain('workflow_dispatch:');
     expect(planWf).toContain('id-token: write');
 
     // Dev VPS ordering: backing stores -> one-shot migration -> full rollout (R-1, R-2, R-6)
@@ -226,9 +232,11 @@ describe('Phase 6 — Could-have (T3) Infrastructure, CI/CD, Metrics Wiring & De
     expect(devMigrateIdx).toBeGreaterThan(devBackingIdx);
     expect(devFinalApplyIdx).toBeGreaterThan(devMigrateIdx);
 
-    // AWS staging & production ordering: infra+ECR+cluster -> push ECR -> ECS RunTask migrate -> full rollout (R-8)
+    // AWS staging & production ordering: provision infra+ECR+cluster -> push ECR -> ECS RunTask migrate -> ECS service rollout (R-6, R-8, P7-19)
     expect(awsWf).toContain("tags:\n      - 'v*'");
+    expect(awsWf).toContain('environment: staging-provision');
     expect(awsWf).toContain('environment: staging');
+    expect(awsWf).toContain('environment: production-provision');
     expect(awsWf).toContain('environment: production');
     for (const env of ['staging', 'production'] as const) {
       const preApplyIdx = awsWf.indexOf(
@@ -247,16 +255,15 @@ describe('Phase 6 — Could-have (T3) Infrastructure, CI/CD, Metrics Wiring & De
         preApplyIdx,
       );
       const runTaskIdx = awsWf.indexOf('aws ecs run-task', pushIdx);
-      const finalApplyIdx = awsWf.indexOf(
-        `terraform -chdir=infra/terraform/envs/${env} apply -auto-approve -input=false\n`,
-        runTaskIdx,
-      );
+      const updateServiceIdx = awsWf.indexOf('aws ecs update-service', runTaskIdx);
+      const waitStableIdx = awsWf.indexOf('aws ecs wait services-stable', updateServiceIdx);
       expect(preApplyIdx).toBeGreaterThan(-1);
       expect(ecrTargetIdx).toBeGreaterThan(preApplyIdx);
       expect(clusterTargetIdx).toBeGreaterThan(preApplyIdx);
       expect(pushIdx).toBeGreaterThan(clusterTargetIdx);
       expect(runTaskIdx).toBeGreaterThan(pushIdx);
-      expect(finalApplyIdx).toBeGreaterThan(runTaskIdx);
+      expect(updateServiceIdx).toBeGreaterThan(runTaskIdx);
+      expect(waitStableIdx).toBeGreaterThan(updateServiceIdx);
     }
   });
 

@@ -131,9 +131,13 @@ Prerequisites: Node.js `>= 24`, `pnpm`, Docker (for PostgreSQL, RabbitMQ, Seawee
    pnpm seed
    ```
 3. Start all three services on the host with watch reload:
+
    ```bash
    pnpm start:dev
    ```
+
+   The host watch scripts load the root `.env` before config validation. Exported environment variables take precedence.
+
    Endpoints match Path A (`identity :3001`, `import :3002`, `processing :3003`, PostgreSQL `127.0.0.1:5432`, RabbitMQ `5672`/`15672`, SeaweedFS S3 `8333`).
 
 ---
@@ -225,6 +229,11 @@ curl -i -X POST http://127.0.0.1:3002/v1/imports \
 }
 ```
 
+Checksum matching is global, so a warning may include the summary of a file uploaded
+by another OAuth client. Status and error reports are scoped to each job's uploader.
+Use the warning's top-level `jobId` to query or confirm your upload. Looking up an
+earlier job uploaded by another client returns `404`.
+
 Confirm to run it as a brand-new import (`202 Accepted`; idempotent if repeated):
 
 ```bash
@@ -267,7 +276,9 @@ curl -fsS "http://127.0.0.1:3002/v1/imports/${JOB_ID}/errors?format=csv" \
   -o "errors-${JOB_ID}.csv"
 ```
 
-The CSV keeps the 4 original columns first (`date,content,amount,type,error_codes,error_message`), prefixes `content` values starting with `=`, `+`, `-`, or `@` with `'` against spreadsheet formula injection, and preserves the raw `amount` text (including its original `+`/`-` sign).
+The CSV columns are `date,content,amount,type,error_codes,error_message`. It guards
+spreadsheet-sensitive prefixes in `date`, `content`, `type` and non-literal `amount` text.
+A VND amount literal keeps its original sign and grouping.
 
 ### 4.9 Retry a Failed Job (`POST /v1/imports/{id}/retry`)
 
@@ -311,7 +322,7 @@ Each row is validated against all rules in `docs/instruction.md` §6.1 and colle
 - **`amount`**: VND whole integer (no decimals) fitting PostgreSQL `bigint`, `.` thousands separator (`+100.000`, `1.250.000`) or plain digits. Zero and non-integer XLSX numeric cells emit `INVALID_AMOUNT`.
 - **`type`**: Case-insensitive trimmed `Deposit` or `Withdraw` (`INVALID_TYPE`).
 - **Sign vs Type**: Explicit `+` requires `Deposit`, explicit `-` requires `Withdraw` (`SIGN_TYPE_MISMATCH`). An unsigned amount takes its sign from `type`.
-- **Structure**: Header row (`date,content,amount,type`, case-insensitive, extra columns ignored) is mandatory; missing headers fail the whole file (`INVALID_HEADER`). Fully blank rows are skipped. Every sheet in an `.xlsx` workbook is read; legacy `.xls` and binary files are rejected by magic bytes (`415`).
+- **Structure**: Header row (`date,content,amount,type`, case-insensitive, extra columns ignored) is mandatory; missing headers fail the whole file (`INVALID_HEADER`). Fully blank worksheets and rows are skipped. Every non-blank XLSX sheet is checked before ledger writes; legacy `.xls` and binary files are rejected by magic bytes (`415`).
 
 ---
 
@@ -321,20 +332,22 @@ Each row is validated against all rules in `docs/instruction.md` §6.1 and colle
 
 1. `content` maximum length is **2,000 characters**.
 2. Only modern `.xlsx` (OOXML) and UTF-8 `.csv` (with optional UTF-8 BOM stripped) are accepted; legacy `.xls` (65,536-row limit) is rejected via magic bytes.
-3. Every worksheet in a multi-sheet `.xlsx` workbook shares the same 4-column header (`date`, `content`, `amount`, `type`).
+3. Each non-blank worksheet in a multi-sheet `.xlsx` workbook has the required header (`date`, `content`, `amount`, `type`).
 4. Unsigned amounts inherit their sign from `type` (`100.000` + `Withdraw` = `-100000`).
 5. XLSX numeric cells are accepted only if they are exact whole numbers (non-integer numeric cells fail with `INVALID_AMOUNT`).
-6. XLSX native date cells carry no timezone and are interpreted as Vietnam wall-clock time (`+07:00`).
-7. A `content` cell starting with `'` followed by `=`, `+`, `-`, or `@` has that single leading `'` removed on import (reversing our CSV formula-injection guard).
+6. XLSX native date cells and unstyled Excel numeric date serials honor both the **1900** (Windows/modern Excel, rejecting fictitious serial `60` = 29/02/1900) and **1904** (legacy Mac Excel, serial `0` = 01/01/1904) workbook date systems from `xl/workbook.xml`, interpreted as Vietnam wall-clock time (`+07:00`).
+7. A `content` cell starting with `'` followed by `=`, `+`, `-`, `@`, tab, or carriage return has that leading `'` removed on import. The normal trimming rules apply.
 8. Identical rows represent distinct bank transactions (no content-based row deduplication).
 9. No `accountId` exists on transactions; only `uploaded_by` (JWT `client_id`) is stored for audit and job ownership isolation.
-10. Source files and error rows are assumed to be retained for **90 days** (open item with product owner).
+10. `Idempotency-Key` recommends UUIDs and accepts 1–128 printable non-whitespace ASCII characters for backwards compatibility; `POST /v1/imports/{id}/confirm` returns `200` with current state if the job is already `QUEUED`, `PROCESSING`, `COMPLETED`, `COMPLETED_WITH_ERRORS`, or `FAILED`; `GET /v1/imports/{id}/errors?format=json` returns cursor-paginated `{ jobId, fileName, items, limit, nextCursor }` validated by `CursorPagedErrorRowsDtoSchema`.
+11. Resource guardrails: per-client upload rate limiting is backed by PostgreSQL (`import.upload_rate_limits`) for multi-replica consistency (`429` + `Retry-After`), `POST /oauth/token` enforces bounded per-caller rate limits and credential length caps (`<= 128` client ID / `<= 256` bytes secret), `CsvFileParser` caps per-record bytes (`CSV_MAX_RECORD_BYTES`, default 1 MiB), and `ProcessImportUseCase` caps buffered batch memory (`BATCH_MAX_BYTES`, default 32 MiB).
+12. Source files and error rows are assumed to be retained for **90 days** (open item with product owner).
 
 ### Known Risks & Limitations
 
 - **XLSX Numeric Amount Ambiguity**: Excel may silently parse text like `+100.000` into the numeric value `100` (treating `.` as a decimal point), which cannot be distinguished from a literal `100` VND. Upstream exporters should format the `amount` column as text.
-- **XLSX Shared Strings Memory**: While CSV processing keeps memory flat regardless of file size, `.xlsx` files authored with a shared-strings table (`xl/sharedStrings.xml`) require the streaming reader to retain the shared-strings lookup table in memory. See the measured comparison in [Section 8](#8-1000000-row-benchmark-results).
-- **Per-Client Rate Limiter Scope**: `PerClientRateLimiter` tracks sliding windows per `import-service` replica in memory; multi-replica production deployments requiring strict global quotas should back this port with a shared store (e.g., Redis) or edge WAF rate rules.
+- **XLSX Shared Strings Memory**: While CSV processing keeps memory flat regardless of file size, `.xlsx` files authored with a shared-strings table (`xl/sharedStrings.xml`) require indexing the shared-strings lookup table once per workbook in memory. See the measured comparison in [Section 8](#8-1000000-row-benchmark-results).
+- **Token Rate Limiter Scope**: `TokenRateLimiter` enforces per-replica sliding windows in `identity-service`; production deployments should combine it with edge WAF IP rate limits (`PerIpRateLimit` in `aws_app`).
 
 ---
 
@@ -355,6 +368,15 @@ Measured end-to-end against the full local Docker Compose stack (`docker compose
 - **`import-service` memory stays flat (~84–91 MiB)** even on a 63.48 MiB multipart upload because `busboy` pipes directly into `@aws-sdk/lib-storage` while hashing SHA-256 on the fly.
 - **CSV & inline-string XLSX sustain ~58k–70k rows/s** with bounded worker RSS (~354–387 MiB) across 100 transactional `COPY` batches of 10,000 rows.
 - **XLSX `sharedStrings.xml` trade-off**: Because Excel's `sharedStrings.xml` must be indexed before worksheets reference string indices, a workbook with ~1M unique strings increases `processing-service` peak RSS by **+346 MiB** (to 732.5 MiB) compared to inline-string XLSX. Production ECS task memory for `processing-service` should be sized accordingly (e.g. 2–4 GiB per task when expecting shared-string 1M+ row workbooks).
+
+### Multi-Sheet XLSX Shared-Strings Parser Comparison (P7-18)
+
+Measured locally on the same 10-sheet × 3,000-row (30,000 unique shared strings, 699 KiB archive) XLSX fixture before and after replacing per-sheet ExcelJS metadata reparsing with single-pass workbook metadata (`workbook.xml`, `styles.xml`, `sharedStrings.xml`) and early-exit header preflight:
+
+| Parser Implementation                                    | Metadata Loads | Preflight Rows Scanned | Parse Duration | Throughput         | Process RSS Delta |
+| -------------------------------------------------------- | -------------- | ---------------------- | -------------- | ------------------ | ----------------- |
+| Baseline (per-sheet ExcelJS preflight + data pass)       | 20 (2×10)      | 30,010 (full drain)    | 500 ms         | 59,985 rows/s      | +104.8 MiB        |
+| Revised (single-pass metadata + early-exit header check) | **1**          | **10** (headers only)  | **84 ms**      | **357,967 rows/s** | **+12.3 MiB**     |
 
 ### Reproducing the Benchmark
 
@@ -395,10 +417,11 @@ pnpm test                 # Full test suite
 
 ## 11. Operations, Terraform & T3 Architecture Notes
 
-| Topic                              | Artifact                                                                                                      | Notes                                                                                                                                                                                                                                |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Dev VPS Deployment (`envs/dev`)    | [`docs/vps-dev-deployment.md`](docs/vps-dev-deployment.md)                                                    | Reuses `runtime_docker` over SSH + Caddy TLS (80/443 only) + nightly `pg_dump` backup cron (§10.4)                                                                                                                                   |
-| AWS Queue Metrics, Alarms & WAF    | [`infra/terraform/modules/aws_queue_metrics`](infra/terraform/modules/aws_queue_metrics/main.tf)              | 1-minute EventBridge Scheduler → VPC Lambda → `QueueReady`/`DlqReady` custom metrics, `QueueReady` ECS autoscaling, 6 CloudWatch alarms → KMS SNS, and regional AWS WAFv2 on production ALB (§10.5)                                  |
-| Terraform Bootstrap & CD Pipelines | [`infra/terraform/bootstrap`](infra/terraform/bootstrap/main.tf) & [`.github/workflows/`](.github/workflows/) | Local-state bootstrap (KMS S3 state bucket + GitHub OIDC roles), PR plan (`terraform-plan.yml`), Dev VPS deploy (`deploy-dev.yml`), and Staging/Production AWS deploy with migration-before-rollout (`deploy-aws.yml`) (§10.6–§10.7) |
-| Internal Prometheus Metrics        | [`libs/common/src/metrics`](libs/common/src/metrics/)                                                         | Internal-only `GET /metrics` (`prom-client`) across all 3 services — HTTP counters/latency, job duration, rows/s, batch duration, DLQ metrics (never routed by ALB/Caddy; supports optional `METRICS_INTERNAL_TOKEN`) (§12)          |
-| Presigned Multipart Upload Design  | [`docs/presigned-multipart-upload.md`](docs/presigned-multipart-upload.md)                                    | Architecture design note, sequence diagram, proposed `/v1/imports/multipart/*` contracts, checksum & duplicate strategies, and trade-offs for multi-GB files (§10.5, §14)                                                            |
+| Topic                              | Artifact                                                                                                      | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Dev VPS Deployment (`envs/dev`)    | [`docs/vps-dev-deployment.md`](docs/vps-dev-deployment.md)                                                    | Reuses `runtime_docker` over SSH + Caddy TLS (80/443 only) + nightly `pg_dump` backup cron (§10.4)                                                                                                                                                                                                                                                                                                                                                                         |
+| AWS Queue Metrics, Alarms & WAF    | [`infra/terraform/modules/aws_queue_metrics`](infra/terraform/modules/aws_queue_metrics/main.tf)              | 1-minute EventBridge Scheduler → VPC Lambda → `QueueReady`/`DlqReady` custom metrics, `QueueReady` ECS autoscaling, 6 CloudWatch alarms → KMS SNS, and regional AWS WAFv2 on production ALB (§10.5)                                                                                                                                                                                                                                                                        |
+| Terraform Bootstrap & CD Pipelines | [`infra/terraform/bootstrap`](infra/terraform/bootstrap/main.tf) & [`.github/workflows/`](.github/workflows/) | Local-state bootstrap (KMS S3 state bucket + GitHub OIDC provider + separate per-env `plan`, `provision`, and `deploy` roles), credentialless PR Terraform validate + trusted `workflow_dispatch` plan (`terraform-plan.yml`), parameterized `-backend-config` init, Dev VPS deploy (`deploy-dev.yml`), and Staging/Production AWS deploy with split provisioning, migration-before-rollout, manual approval gate, and tag-based rollback (`deploy-aws.yml`) (§10.6–§10.7) |
+| SeaweedFS Auth & Non-Local TLS     | [`docker/seaweedfs/entrypoint.sh`](docker/seaweedfs/entrypoint.sh), `runtime_docker`, `aws_app`               | Pinned `chrislusf/seaweedfs:4.59` with fail-closed least-privilege identities (`import-service` write/delete, `processing-service` read/list), verified PostgreSQL TLS in services and `scripts/migrate.ts`, VPS `enable_internal_tls`, and optional AWS ECS Service Connect mTLS via ACM Private CA (§11)                                                                                                                                                                 |
+| Internal Prometheus Metrics        | [`libs/common/src/metrics`](libs/common/src/metrics/)                                                         | Internal-only `GET /metrics` (`prom-client`) across all 3 services — HTTP counters/latency, job duration, rows/s, batch duration, DLQ metrics (never routed by ALB/Caddy; supports optional `METRICS_INTERNAL_TOKEN`) (§12)                                                                                                                                                                                                                                                |
+| Presigned Multipart Upload Design  | [`docs/presigned-multipart-upload.md`](docs/presigned-multipart-upload.md)                                    | Architecture design note, sequence diagram, proposed `/v1/imports/multipart/*` contracts, checksum & duplicate strategies, and trade-offs for multi-GB files (§10.5, §14)                                                                                                                                                                                                                                                                                                  |

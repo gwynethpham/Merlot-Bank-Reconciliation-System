@@ -1,4 +1,52 @@
 locals {
+  has_processing_s3_access = length(trimspace(var.s3_processing_access_key)) > 0
+  has_processing_s3_secret = length(trimspace(var.s3_processing_secret_key)) > 0
+  has_separate_processing_s3 = (
+    local.has_processing_s3_access &&
+    local.has_processing_s3_secret &&
+    var.s3_processing_access_key != var.s3_access_key
+  )
+  processing_s3_access_key = local.has_separate_processing_s3 ? var.s3_processing_access_key : var.s3_access_key
+  processing_s3_secret_key = local.has_separate_processing_s3 ? var.s3_processing_secret_key : var.s3_secret_key
+
+  seaweedfs_s3_config = sensitive(jsonencode({
+    identities = concat(
+      [
+        {
+          name = "import-service"
+          credentials = [
+            {
+              accessKey = var.s3_access_key
+              secretKey = var.s3_secret_key
+            }
+          ]
+          actions = ["Admin", "Read", "List", "Tagging", "Write"]
+        }
+      ],
+      local.has_separate_processing_s3 ? [
+        {
+          name = "processing-service"
+          credentials = [
+            {
+              accessKey = local.processing_s3_access_key
+              secretKey = local.processing_s3_secret_key
+            }
+          ]
+          actions = ["Read", "List"]
+        }
+      ] : [],
+    )
+  }))
+
+  internal_http_scheme = var.enable_internal_tls ? "https" : "http"
+  internal_amqp_scheme = var.enable_internal_tls ? "amqps" : "amqp"
+  internal_amqp_port   = var.enable_internal_tls ? 5671 : 5672
+  internal_tls_env = var.enable_internal_tls ? [
+    "POSTGRES_SSL=true",
+    "POSTGRES_SSL_CA_PATH=/etc/bankrec/tls/ca.crt",
+    "NODE_EXTRA_CA_CERTS=/etc/bankrec/tls/ca.crt",
+  ] : ["POSTGRES_SSL=false"]
+
   apps = {
     identity-service = {
       image        = "identity-service"
@@ -12,6 +60,11 @@ locals {
           "POSTGRES_PORT=5432",
           "POSTGRES_DB=${var.postgres_db}",
         ],
+        var.enable_internal_tls ? [
+          "TLS_CERT_PATH=/etc/bankrec/tls/identity-service.crt",
+          "TLS_KEY_PATH=/etc/bankrec/tls/identity-service.key",
+        ] : [],
+        local.internal_tls_env,
         lookup(var.app_env_overrides, "identity-service", []),
       )
     }
@@ -26,14 +79,19 @@ locals {
           "POSTGRES_HOST=postgres",
           "POSTGRES_PORT=5432",
           "POSTGRES_DB=${var.postgres_db}",
-          "RABBITMQ_URL=amqp://${var.rabbitmq_user}:${var.rabbitmq_password}@rabbitmq:5672",
-          "S3_ENDPOINT=http://seaweedfs:8333",
+          "RABBITMQ_URL=${local.internal_amqp_scheme}://${var.rabbitmq_user}:${var.rabbitmq_password}@rabbitmq:${local.internal_amqp_port}",
+          "S3_ENDPOINT=${local.internal_http_scheme}://seaweedfs:8333",
           "S3_ACCESS_KEY=${var.s3_access_key}",
           "S3_SECRET_KEY=${var.s3_secret_key}",
           "S3_FORCE_PATH_STYLE=true",
-          "JWKS_URI=http://identity-service:${var.identity_service_port}/.well-known/jwks.json",
-          "PROCESSING_SERVICE_URL=http://processing-service:${var.processing_service_port}",
+          "JWKS_URI=${local.internal_http_scheme}://identity-service:${var.identity_service_port}/.well-known/jwks.json",
+          "PROCESSING_SERVICE_URL=${local.internal_http_scheme}://processing-service:${var.processing_service_port}",
         ],
+        var.enable_internal_tls ? [
+          "TLS_CERT_PATH=/etc/bankrec/tls/import-service.crt",
+          "TLS_KEY_PATH=/etc/bankrec/tls/import-service.key",
+        ] : [],
+        local.internal_tls_env,
         lookup(var.app_env_overrides, "import-service", []),
       )
     }
@@ -48,18 +106,59 @@ locals {
           "POSTGRES_HOST=postgres",
           "POSTGRES_PORT=5432",
           "POSTGRES_DB=${var.postgres_db}",
-          "RABBITMQ_URL=amqp://${var.rabbitmq_user}:${var.rabbitmq_password}@rabbitmq:5672",
-          "S3_ENDPOINT=http://seaweedfs:8333",
-          "S3_ACCESS_KEY=${var.s3_access_key}",
-          "S3_SECRET_KEY=${var.s3_secret_key}",
+          "RABBITMQ_URL=${local.internal_amqp_scheme}://${var.rabbitmq_user}:${var.rabbitmq_password}@rabbitmq:${local.internal_amqp_port}",
+          "S3_ENDPOINT=${local.internal_http_scheme}://seaweedfs:8333",
+          "S3_ACCESS_KEY=${local.processing_s3_access_key}",
+          "S3_SECRET_KEY=${local.processing_s3_secret_key}",
           "S3_FORCE_PATH_STYLE=true",
         ],
+        var.enable_internal_tls ? [
+          "TLS_CERT_PATH=/etc/bankrec/tls/processing-service.crt",
+          "TLS_KEY_PATH=/etc/bankrec/tls/processing-service.key",
+        ] : [],
+        local.internal_tls_env,
         lookup(var.app_env_overrides, "processing-service", []),
       )
     }
   }
 
-  caddyfile = <<-EOF
+  rabbitmq_tls_conf = <<-EOF
+    listeners.ssl.default = 5671
+    ssl_options.cacertfile = /etc/bankrec/tls/ca.crt
+    ssl_options.certfile = /etc/bankrec/tls/rabbitmq.crt
+    ssl_options.keyfile = /etc/bankrec/tls/rabbitmq.key
+    ssl_options.verify = verify_peer
+    ssl_options.fail_if_no_peer_cert = false
+  EOF
+
+  caddyfile_tls = <<-EOF
+    ${var.domain} {
+      handle /oauth/* {
+        reverse_proxy https://identity-service:${var.identity_service_port} {
+          transport http {
+            tls_trusted_ca_certs /etc/bankrec/tls/ca.crt
+          }
+        }
+      }
+      handle /.well-known/* {
+        reverse_proxy https://identity-service:${var.identity_service_port} {
+          transport http {
+            tls_trusted_ca_certs /etc/bankrec/tls/ca.crt
+          }
+        }
+      }
+      handle /v1/* {
+        reverse_proxy https://import-service:${var.import_service_port} {
+          transport http {
+            tls_trusted_ca_certs /etc/bankrec/tls/ca.crt
+          }
+        }
+      }
+      respond 404
+    }
+  EOF
+
+  caddyfile_plain = <<-EOF
     ${var.domain} {
       handle /oauth/* {
         reverse_proxy identity-service:${var.identity_service_port}
@@ -73,6 +172,8 @@ locals {
       respond 404
     }
   EOF
+
+  caddyfile = var.enable_internal_tls ? local.caddyfile_tls : local.caddyfile_plain
 }
 
 resource "docker_network" "this" {
@@ -94,6 +195,12 @@ resource "docker_container" "postgres" {
   name    = "bankrec-${var.env_name}-postgres"
   image   = docker_image.postgres.image_id
   restart = "unless-stopped"
+  command = var.enable_internal_tls ? [
+    "-c", "ssl=on",
+    "-c", "ssl_cert_file=/etc/bankrec/tls/postgres.crt",
+    "-c", "ssl_key_file=/etc/bankrec/tls/postgres.key",
+    "-c", "ssl_ca_file=/etc/bankrec/tls/ca.crt",
+  ] : []
 
   env = [
     "POSTGRES_DB=${var.postgres_db}",
@@ -109,6 +216,15 @@ resource "docker_container" "postgres" {
   volumes {
     volume_name    = docker_volume.pg.name
     container_path = "/var/lib/postgresql" # PostgreSQL 18 PGDATA mount (§10.3)
+  }
+
+  dynamic "volumes" {
+    for_each = var.enable_internal_tls && var.internal_tls_cert_dir != null ? [var.internal_tls_cert_dir] : []
+    content {
+      host_path      = volumes.value
+      container_path = "/etc/bankrec/tls"
+      read_only      = true
+    }
   }
 
   ports {
@@ -165,6 +281,23 @@ resource "docker_container" "rabbitmq" {
     }
   }
 
+  dynamic "volumes" {
+    for_each = var.enable_internal_tls && var.internal_tls_cert_dir != null ? [var.internal_tls_cert_dir] : []
+    content {
+      host_path      = volumes.value
+      container_path = "/etc/bankrec/tls"
+      read_only      = true
+    }
+  }
+
+  dynamic "upload" {
+    for_each = var.enable_internal_tls ? [1] : []
+    content {
+      file    = "/etc/rabbitmq/conf.d/30-bankrec-tls.conf"
+      content = local.rabbitmq_tls_conf
+    }
+  }
+
   ports {
     internal = 5672
     external = var.rabbitmq_port
@@ -200,16 +333,37 @@ resource "docker_container" "seaweedfs" {
   name    = "bankrec-${var.env_name}-seaweedfs"
   image   = docker_image.seaweedfs.image_id
   restart = "unless-stopped"
-  command = ["server", "-s3", "-dir=/data", "-s3.port=8333"]
+  command = concat(
+    ["server", "-s3", "-dir=/data", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json"],
+    var.enable_internal_tls ? [
+      "-s3.cert.file=/etc/bankrec/tls/seaweedfs.crt",
+      "-s3.key.file=/etc/bankrec/tls/seaweedfs.key",
+      "-s3.cacert.file=/etc/bankrec/tls/ca.crt",
+    ] : [],
+  )
 
   networks_advanced {
     name    = docker_network.this.name
     aliases = ["seaweedfs"]
   }
 
+  upload {
+    file    = "/etc/seaweedfs/s3.json"
+    content = local.seaweedfs_s3_config
+  }
+
   volumes {
     volume_name    = docker_volume.seaweedfs.name
     container_path = "/data"
+  }
+
+  dynamic "volumes" {
+    for_each = var.enable_internal_tls && var.internal_tls_cert_dir != null ? [var.internal_tls_cert_dir] : []
+    content {
+      host_path      = volumes.value
+      container_path = "/etc/bankrec/tls"
+      read_only      = true
+    }
   }
 
   ports {
@@ -218,8 +372,20 @@ resource "docker_container" "seaweedfs" {
     ip       = var.bind_ip
   }
 
+  lifecycle {
+    precondition {
+      condition     = !var.enable_internal_tls || (var.internal_tls_cert_dir != null && length(trimspace(var.internal_tls_cert_dir)) > 0)
+      error_message = "internal_tls_cert_dir must be set when enable_internal_tls is true."
+    }
+
+    precondition {
+      condition     = local.has_processing_s3_access == local.has_processing_s3_secret
+      error_message = "s3_processing_access_key and s3_processing_secret_key must both be set or both omitted (R-10)."
+    }
+  }
+
   healthcheck {
-    test     = ["CMD-SHELL", "wget -qO- http://127.0.0.1:8333/ >/dev/null 2>&1 || nc -z 127.0.0.1 8333"]
+    test     = ["CMD-SHELL", "nc -z 127.0.0.1 8333"]
     interval = "10s"
     timeout  = "5s"
     retries  = 15
@@ -252,6 +418,15 @@ resource "docker_container" "app" {
   networks_advanced {
     name    = docker_network.this.name
     aliases = [each.key]
+  }
+
+  dynamic "volumes" {
+    for_each = var.enable_internal_tls && var.internal_tls_cert_dir != null ? [var.internal_tls_cert_dir] : []
+    content {
+      host_path      = volumes.value
+      container_path = "/etc/bankrec/tls"
+      read_only      = true
+    }
   }
 
   dynamic "ports" {
@@ -319,6 +494,15 @@ resource "docker_container" "caddy" {
   upload {
     file    = "/etc/caddy/Caddyfile"
     content = local.caddyfile
+  }
+
+  dynamic "volumes" {
+    for_each = var.enable_internal_tls && var.internal_tls_cert_dir != null ? [var.internal_tls_cert_dir] : []
+    content {
+      host_path      = volumes.value
+      container_path = "/etc/bankrec/tls"
+      read_only      = true
+    }
   }
 
   ports {

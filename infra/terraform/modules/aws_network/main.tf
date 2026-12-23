@@ -266,6 +266,8 @@ resource "aws_flow_log" "this" {
 
 # --- Security Groups (§10.5 least-privilege matrix) --------------------------
 
+# ALB security group. The ALB is now internal behind CloudFront VPC origins; the description is
+# intentionally left unchanged because editing a security group description forces replacement.
 resource "aws_security_group" "alb" {
   name        = "${var.env_name}-bankrec-alb-sg"
   description = "Public ALB security group (HTTPS/HTTP redirect only)"
@@ -314,25 +316,21 @@ resource "aws_security_group" "mq" {
   tags = { Name = "${var.env_name}-bankrec-mq-sg" }
 }
 
-# ALB ingress: public HTTPS (443) and HTTP redirect (80)
-# trivy:ignore:AVD-AWS-0107 Public edge ALB intentionally serves external API clients over TLS.
-resource "aws_vpc_security_group_ingress_rule" "alb_https" {
-  security_group_id = aws_security_group.alb.id
-  description       = "Allow HTTPS from internet to public ALB"
-  from_port         = 443
-  to_port           = 443
-  ip_protocol       = "tcp"
-  cidr_ipv4         = "0.0.0.0/0"
+# ALB ingress: CloudFront VPC origin traffic only (HTTP 80 inside the VPC).
+# The ALB is internal (private app subnets); CloudFront terminates public TLS at the edge and
+# reaches the ALB through its service-managed ENIs, whose source addresses belong to the
+# CloudFront origin-facing managed prefix list (IPv4 VPC origin).
+data "aws_ec2_managed_prefix_list" "cloudfront_origin_facing" {
+  name = "com.amazonaws.global.cloudfront.origin-facing"
 }
 
-# trivy:ignore:AVD-AWS-0107 Port 80 listener immediately issues a 301 redirect to HTTPS 443.
-resource "aws_vpc_security_group_ingress_rule" "alb_http" {
+resource "aws_vpc_security_group_ingress_rule" "alb_from_cloudfront" {
   security_group_id = aws_security_group.alb.id
-  description       = "Allow HTTP from internet solely for 301 redirect to HTTPS"
+  description       = "Allow HTTP from CloudFront VPC origin to internal ALB"
   from_port         = 80
   to_port           = 80
   ip_protocol       = "tcp"
-  cidr_ipv4         = "0.0.0.0/0"
+  prefix_list_id    = data.aws_ec2_managed_prefix_list.cloudfront_origin_facing.id
 }
 
 # ALB egress -> identity (3001) and import (3002) only

@@ -1,0 +1,91 @@
+{
+  "version": "1.2.0",
+  "run_id": "20261223-p3-import-identity",
+  "feature_title": "Phase 3 — Import & Identity Services (P3-01..P3-09)",
+  "mode": "auto",
+  "mode_escalated": null,
+  "publish_authorized": true,
+  "status": "completed",
+  "current_stage": "done",
+  "blocked_reason": null,
+  "source": {
+    "type": "clickup",
+    "id": "1100320000234978",
+    "url": "https://app.clickup.com/1100320000031059/v/l/li/1100320000234978",
+    "tasks": [
+      { "code": "P3-01", "id": "z8qgvcru1g", "title": "Identity Service: client credentials, RS256 JWT, JWKS, seeded demo client" },
+      { "code": "P3-02", "id": "z8qgvcru1h", "title": "Auth guard in libs/common (JWKS, scopes, uploaded_by)" },
+      { "code": "P3-03", "id": "z8qgvcru1j", "title": "Streaming upload: busboy -> S3 with SHA-256, MAX_FILE_SIZE, 415" },
+      { "code": "P3-04", "id": "z8qgvcru1k", "title": "Idempotency-Key + duplicate-file detection + command in outbox" },
+      { "code": "P3-05", "id": "z8qgvcru1m", "title": "Job lifecycle API: status, confirm, cancel, retry (CAS transitions)" },
+      { "code": "P3-06", "id": "z8qgvcru1n", "title": "Event consumer: inbox dedupe + seq ordering" },
+      { "code": "P3-07", "id": "z8qgvcru1p", "title": "Reaper: stale UPLOADING jobs + idempotency key expiry" },
+      { "code": "P3-08", "id": "z8qgvcru1q", "title": "Error report proxy: paged JSON + streamed CSV with formula-injection guard" },
+      { "code": "P3-09", "id": "z8qgvcru1r", "title": "Dockerfiles + all 3 apps in docker-compose (one-command run)" }
+    ]
+  },
+  "git": {
+    "branch": "feat/p3-import-identity",
+    "base_commit": "44610b2dd2d5d02e495e88d4f84a01024ca933e6",
+    "head_commit": "568b11d81fe096bedc99563af775ba9d12f061a3",
+    "pr_url": "https://github.com/gwynethpham/Merlot-Bank-Reconciliation-System-/pull/new/feat/p3-import-identity"
+  },
+  "preflight": {
+    "dirty_files": ["CLAUDE.md", "history/"],
+    "checked_at": "2026-12-23T00:15:00+07:00"
+  },
+  "commands": {
+    "build": "pnpm build",
+    "typecheck": "pnpm typecheck",
+    "lint": "pnpm lint",
+    "format_check": "pnpm format:check",
+    "test_unit": "pnpm test:unit",
+    "test_all": "pnpm test --runInBand"
+  },
+  "baseline": {
+    "captured_at": "2026-12-23T00:15:00+07:00",
+    "build": { "exit_code": 0, "log": "history/20261223-p3-import-identity/logs/baseline-build.log" },
+    "typecheck": { "exit_code": 0, "log": "history/20261223-p3-import-identity/logs/baseline-typecheck.log" },
+    "lint": { "exit_code": 0, "log": "history/20261223-p3-import-identity/logs/baseline-lint.log" },
+    "test": {
+      "exit_code": 0,
+      "suites_passed": 21,
+      "suites_total": 21,
+      "tests_passed": 52,
+      "tests_total": 52,
+      "pre_existing_failures": [],
+      "log": "history/20261223-p3-import-identity/logs/baseline-test.log"
+    }
+  },
+  "assumptions": [
+    { "id": "A-1", "text": "Use bcryptjs (pure JS bcrypt, cost 10) for client secret hashing in identity.oauth_clients.", "impact": "low", "decided_by": "auto" },
+    { "id": "A-2", "text": "Ephemeral RSA-2048 keypair fallback in development/test when JWT_PRIVATE_KEY_PEM is omitted; required in production.", "impact": "low", "decided_by": "auto" },
+    { "id": "A-3", "text": "Idempotent demo client seeding on identity-service startup (non-prod) plus standalone scripts/seed-identity.ts.", "impact": "low", "decided_by": "auto" },
+    { "id": "A-4", "text": "import-service ensures S3 bucket exists on startup (auto-create if missing) for zero-config local compose.", "impact": "low", "decided_by": "auto" },
+    { "id": "A-5", "text": "Per-client upload rate limiting uses in-memory window map keyed by client_id (RATE_LIMIT_MAX / RATE_LIMIT_WINDOW_MS).", "impact": "low", "decided_by": "auto" },
+    { "id": "A-6", "text": "CSV error report joins multiple error codes with ';' and messages with '; ' using RFC 4180 quoting.", "impact": "low", "decided_by": "auto" }
+  ],
+  "findings": [],
+  "counters": {
+    "stage3_reentries": 0,
+    "test_self_heal_attempts": 0,
+    "review_remediation_cycles": 0
+  },
+  "stages": {
+    "baseline": { "status": "done" },
+    "spec": { "status": "done", "ac_count": 25 },
+    "plan": { "status": "done", "tasks": 9, "waves": 4 },
+    "build": { "status": "done" },
+    "test": { "status": "done", "fingerprint": "52be7f9e5bd68060b824e01b6820a33eda1aa69b" },
+    "review": { "status": "in_progress", "fingerprint": null, "verdict": null },
+    "verify": { "status": "pending", "fingerprint": null },
+    "ship": { "status": "pending" },
+    "ticket_report": { "status": "pending" }
+  },
+  "verification": {
+    "status": "pending",
+    "fingerprint": null,
+    "head_commit": null,
+    "verified_at": null
+  }
+}

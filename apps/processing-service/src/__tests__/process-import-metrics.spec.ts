@@ -52,6 +52,7 @@ describe('Processing Service Prometheus Metrics (AC-10)', () => {
     const jobRepo: ProcessingJobRepositoryPort = {
       upsertJob: async () => baseRecord,
       acquireLease: async () => baseRecord,
+      renewLease: async () => true,
       emitProgressEvent: async () => undefined,
       completeJob: async () => true,
       failJob: async () => true,

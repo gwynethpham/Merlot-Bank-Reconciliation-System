@@ -4,7 +4,8 @@ import type { RawCell } from './types.js';
 const DATE_TEXT_PATTERN = /^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2}):(\d{2})$/;
 const VIETNAM_OFFSET_MS = 7 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
-const MAX_EXCEL_SERIAL = 2958465.9999999; // 9999-12-31 23:59:59
+const MAX_EXCEL_SERIAL_1900 = 2958465.9999999; // 9999-12-31 23:59:59 in 1900 system
+const MAX_EXCEL_SERIAL_1904 = 2957003.9999999; // 9999-12-31 23:59:59 in 1904 system
 
 export type DateParseResult =
   | { readonly ok: true; readonly occurredAt: Date; readonly occurredAtIso: string }
@@ -78,9 +79,25 @@ function buildVietnamDate(
   return { ok: true, occurredAt, occurredAtIso };
 }
 
-function parseExcelSerialDate(serial: number): DateParseResult {
-  if (!Number.isFinite(serial) || serial < 1 || serial > MAX_EXCEL_SERIAL) {
-    return invalidDate('Excel date serial number is out of range');
+export interface ExcelWallClockParts {
+  readonly year: number;
+  readonly month: number;
+  readonly day: number;
+  readonly hour: number;
+  readonly minute: number;
+  readonly second: number;
+}
+
+export function resolveExcelSerialWallClock(
+  serial: number,
+  date1904 = false,
+):
+  | { readonly ok: true; readonly parts: ExcelWallClockParts }
+  | { readonly ok: false; readonly message: string } {
+  const minSerial = date1904 ? 0 : 1;
+  const maxSerial = date1904 ? MAX_EXCEL_SERIAL_1904 : MAX_EXCEL_SERIAL_1900;
+  if (!Number.isFinite(serial) || serial < minSerial || serial > maxSerial) {
+    return { ok: false, message: 'Excel date serial number is out of range' };
   }
 
   let wholeDays = Math.floor(serial);
@@ -91,27 +108,44 @@ function parseExcelSerialDate(serial: number): DateParseResult {
     totalSeconds -= 86400;
   }
 
-  if (wholeDays === 60) {
-    // Lotus 1-2-3 bug: Excel serial 60 represents the non-existent 29/02/1900.
-    return invalidDate('Invalid Excel serial date (29/02/1900 does not exist)');
+  if (!date1904 && wholeDays === 60) {
+    // Lotus 1-2-3 bug: Excel 1900 serial 60 represents the non-existent 29/02/1900.
+    return { ok: false, message: 'Invalid Excel serial date (29/02/1900 does not exist)' };
   }
 
-  // Excel 1900 system: serials 1..59 count from 1899-12-31; serials >= 61 count from 1899-12-30.
-  const baseEpochMs = wholeDays < 60 ? Date.UTC(1899, 11, 31) : Date.UTC(1899, 11, 30);
+  // Excel 1904 system counts directly from 1904-01-01 (serial 0) with no fictitious leap day.
+  // Excel 1900 system counts 1..59 from 1899-12-31 and >= 61 from 1899-12-30.
+  const baseEpochMs = date1904
+    ? Date.UTC(1904, 0, 1)
+    : wholeDays < 60
+      ? Date.UTC(1899, 11, 31)
+      : Date.UTC(1899, 11, 30);
   const wallDay = new Date(baseEpochMs + wholeDays * DAY_MS);
 
   const hour = Math.floor(totalSeconds / 3600);
   const minute = Math.floor((totalSeconds % 3600) / 60);
   const second = totalSeconds % 60;
 
-  return buildVietnamDate(
-    wallDay.getUTCFullYear(),
-    wallDay.getUTCMonth() + 1,
-    wallDay.getUTCDate(),
-    hour,
-    minute,
-    second,
-  );
+  return {
+    ok: true,
+    parts: {
+      year: wallDay.getUTCFullYear(),
+      month: wallDay.getUTCMonth() + 1,
+      day: wallDay.getUTCDate(),
+      hour,
+      minute,
+      second,
+    },
+  };
+}
+
+function parseExcelSerialDate(serial: number, date1904 = false): DateParseResult {
+  const resolved = resolveExcelSerialWallClock(serial, date1904);
+  if (!resolved.ok) {
+    return invalidDate(resolved.message);
+  }
+  const { year, month, day, hour, minute, second } = resolved.parts;
+  return buildVietnamDate(year, month, day, hour, minute, second);
 }
 
 /**
@@ -145,7 +179,7 @@ export function parseTransactionDate(cell: RawCell): DateParseResult {
     if (typeof cell.value !== 'number') {
       return invalidDate('Invalid numeric date cell');
     }
-    return parseExcelSerialDate(cell.value);
+    return parseExcelSerialDate(cell.value, cell.date1904 === true);
   }
 
   if (typeof cell.value !== 'string') {

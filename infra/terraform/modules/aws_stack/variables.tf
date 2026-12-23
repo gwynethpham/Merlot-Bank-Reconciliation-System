@@ -31,9 +31,24 @@ variable "image_tag" {
   type        = string
 }
 
-variable "acm_certificate_arn" {
-  description = "ACM TLS certificate ARN for the public ALB HTTPS listener."
+variable "custom_domain" {
+  description = "Optional custom hostname served by CloudFront (empty = AWS-generated *.cloudfront.net domain)."
   type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "custom_domain_certificate_arn" {
+  description = "ACM certificate ARN in us-east-1 for custom_domain (only when custom_domain is set)."
+  type        = string
+  default     = ""
+  nullable    = false
+}
+
+variable "cloudfront_origin_read_timeout" {
+  description = "Seconds CloudFront waits for an internal ALB response (default 60; up to 180 with a quota increase)."
+  type        = number
+  default     = 60
 }
 
 variable "nat_gateway_mode" {
@@ -95,4 +110,18 @@ variable "alb_idle_timeout" {
   description = "ALB idle timeout in seconds (up to 4000 s for streaming uploads)."
   type        = number
   default     = 3600
+}
+
+variable "service_connect_tls_pca_arn" {
+  description = "Optional AWS Private CA ARN enabling ECS Service Connect mTLS (P7-14)."
+  type        = string
+  default     = null
+  nullable    = true
+}
+
+variable "service_connect_tls_role_arn" {
+  description = "Optional IAM role ARN for ECS Service Connect Private CA issuance (P7-14)."
+  type        = string
+  default     = null
+  nullable    = true
 }

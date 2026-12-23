@@ -9,9 +9,8 @@ terraform {
   }
 
   backend "s3" {
-    bucket       = "bankrec-tfstate-<account-id>"
+    # Bucket and region supplied via -backend-config at terraform init (P7-19).
     key          = "staging/terraform.tfstate"
-    region       = "ap-southeast-1"
     encrypt      = true
     use_lockfile = true
   }
@@ -29,13 +28,33 @@ provider "aws" {
   }
 }
 
+# CloudFront-scoped WAFv2 resources (Web ACL, log group, log KMS key) must be created in us-east-1.
+provider "aws" {
+  alias  = "us_east_1"
+  region = "us-east-1"
+
+  default_tags {
+    tags = {
+      project    = "bankrec"
+      env        = "staging"
+      managed_by = "terraform"
+    }
+  }
+}
+
 module "stack" {
   source = "../../modules/aws_stack"
 
-  env_name            = "staging"
-  region              = var.region
-  image_tag           = var.image_tag
-  acm_certificate_arn = var.acm_certificate_arn
+  providers = {
+    aws           = aws
+    aws.us_east_1 = aws.us_east_1
+  }
+
+  env_name                      = "staging"
+  region                        = var.region
+  image_tag                     = var.image_tag
+  custom_domain                 = var.custom_domain
+  custom_domain_certificate_arn = var.custom_domain_certificate_arn
 
   # Staging parameters per docs/instruction.md §10.5
   nat_gateway_mode    = "single"

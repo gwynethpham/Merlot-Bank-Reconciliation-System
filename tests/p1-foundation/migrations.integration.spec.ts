@@ -62,13 +62,14 @@ describe('P1-04 SQL Migrations & Role Isolation (Postgres 18)', () => {
     };
     expect(cliOutput.event).toBe('migrations_completed');
     expect(cliOutput.appliedCount).toBe(0);
-    expect(cliOutput.skippedCount).toBe(3);
+    expect(cliOutput.skippedCount).toBe(4);
 
     const secondRun = await runMigrations(config, REPO_ROOT);
     expect(secondRun.applied).toEqual([]);
     expect(secondRun.skipped).toEqual([
       'identity:001_init_identity.sql',
       'import:001_init_import.sql',
+      'import:002_upload_cleanup_and_rate_limits.sql',
       'ledger:001_init_ledger.sql',
     ]);
 
@@ -92,7 +93,9 @@ describe('P1-04 SQL Migrations & Role Isolation (Postgres 18)', () => {
         'identity.oauth_clients',
         'import.inbox',
         'import.jobs',
+        'import.object_cleanups',
         'import.outbox',
+        'import.upload_rate_limits',
         'ledger.outbox',
         'ledger.processing_jobs',
         'ledger.row_errors',

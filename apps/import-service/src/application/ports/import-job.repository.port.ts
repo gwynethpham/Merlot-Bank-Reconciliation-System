@@ -55,7 +55,14 @@ export interface StaleUploadingJob {
   readonly storageKey: string;
 }
 
+export interface PendingObjectCleanup {
+  readonly storageKey: string;
+  readonly jobId: string;
+  readonly attempts: number;
+}
+
 export interface ImportJobRepositoryPort {
+  findById(jobId: string): Promise<ImportJobRecord | null>;
   findByIdForOwner(jobId: string, uploadedBy: string): Promise<ImportJobRecord | null>;
   findByIdempotencyKey(uploadedBy: string, idempotencyKey: string): Promise<ImportJobRecord | null>;
   findDuplicateSummary(jobId: string): Promise<DuplicateOfSummary | null>;
@@ -67,6 +74,18 @@ export interface ImportJobRepositoryPort {
   retryJob(jobId: string, uploadedBy: string): Promise<LifecycleTransitionResult>;
   applyProcessingEvent(envelope: ProcessingEventEnvelope): Promise<ApplyProcessingEventResult>;
   reapStaleUploadingJobs(olderThanMs: number, limit: number): Promise<readonly StaleUploadingJob[]>;
+  enqueueObjectCleanup(input: {
+    readonly storageKey: string;
+    readonly jobId: string;
+    readonly lastError?: string;
+  }): Promise<void>;
+  claimPendingObjectCleanups(limit: number): Promise<readonly PendingObjectCleanup[]>;
+  completeObjectCleanup(storageKey: string): Promise<void>;
+  rescheduleObjectCleanup(input: {
+    readonly storageKey: string;
+    readonly errorName: string;
+    readonly backoffMs: number;
+  }): Promise<void>;
   expireIdempotencyKeys(olderThanMs: number): Promise<number>;
   withReaperLock<T>(
     work: () => Promise<T>,

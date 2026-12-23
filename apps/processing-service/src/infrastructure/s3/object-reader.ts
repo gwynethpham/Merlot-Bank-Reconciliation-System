@@ -7,8 +7,8 @@ export interface S3ObjectReaderConfig {
   readonly endpoint?: string;
   readonly region: string;
   readonly bucket: string;
-  readonly accessKeyId: string;
-  readonly secretAccessKey: string;
+  readonly accessKeyId?: string;
+  readonly secretAccessKey?: string;
   readonly forcePathStyle: boolean;
 }
 
@@ -29,15 +29,27 @@ export class S3ObjectReader implements ObjectReaderPort {
   private readonly bucket: string;
 
   constructor(config: S3ObjectReaderConfig) {
+    const accessKeyId = config.accessKeyId?.trim();
+    const secretAccessKey = config.secretAccessKey?.trim();
+    if ((accessKeyId && !secretAccessKey) || (!accessKeyId && secretAccessKey)) {
+      throw new Error(
+        'Incomplete S3 credentials: accessKeyId and secretAccessKey must both be provided or both omitted',
+      );
+    }
+
     this.bucket = config.bucket;
     this.client = new S3Client({
       region: config.region,
       ...(config.endpoint ? { endpoint: config.endpoint } : {}),
       forcePathStyle: config.forcePathStyle,
-      credentials: {
-        accessKeyId: config.accessKeyId,
-        secretAccessKey: config.secretAccessKey,
-      },
+      ...(accessKeyId && secretAccessKey
+        ? {
+            credentials: {
+              accessKeyId,
+              secretAccessKey,
+            },
+          }
+        : {}),
     });
   }
 

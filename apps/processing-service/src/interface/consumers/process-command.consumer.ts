@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { ProcessRequestedEnvelopeSchema, QUEUES } from '@bankrec/contracts';
 import {
   runWithCorrelationId,
@@ -52,7 +53,19 @@ export class ProcessCommandConsumer {
   }
 
   private async handleMessage(msg: IncomingMessage): Promise<void> {
-    const task = this.processMessage(msg);
+    const task = this.processMessage(msg).catch((error: unknown) => {
+      if (!this.options.shouldStop()) {
+        throw error;
+      }
+      this.options.logger?.warn(
+        {
+          event: 'shutdown_delivery_unsettled',
+          messageId: msg.messageId,
+          errorName: error instanceof Error ? error.name : typeof error,
+        },
+        'Leaving delivery unacknowledged for broker recovery during shutdown',
+      );
+    });
     this.inFlight.add(task);
     try {
       await task;
@@ -70,7 +83,9 @@ export class ProcessCommandConsumer {
         { event: 'command_invalid_json', messageId: msg.messageId },
         'Received non-JSON payload on import.commands.q; dead-lettering',
       );
-      msg.nack(false);
+      if (!this.options.shouldStop()) {
+        msg.nack(false);
+      }
       return;
     }
 
@@ -84,21 +99,23 @@ export class ProcessCommandConsumer {
         },
         'Received schema-invalid command on import.commands.q; dead-lettering',
       );
-      msg.nack(false);
+      if (!this.options.shouldStop()) {
+        msg.nack(false);
+      }
       return;
     }
 
     const envelope = parsed.data;
     const disposition = await runWithCorrelationId(envelope.correlationId, () =>
       this.useCase.execute(envelope, {
-        workerId: this.options.workerId,
+        workerId: `${this.options.workerId}:${randomUUID()}`,
         shouldStop: this.options.shouldStop,
       }),
     );
 
     if (disposition === 'ACK') {
       msg.ack();
-    } else {
+    } else if (!this.options.shouldStop()) {
       msg.nack(true);
     }
   }

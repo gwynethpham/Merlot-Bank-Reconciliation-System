@@ -37,11 +37,13 @@ export interface AcquireLeaseInput {
   readonly jobId: string;
   readonly workerId: string;
   readonly leaseDurationMs: number;
+  readonly attempt: number;
 }
 
 export interface CompleteJobInput {
   readonly jobId: string;
   readonly workerId: string;
+  readonly attempt: number;
   readonly status: 'COMPLETED' | 'COMPLETED_WITH_ERRORS';
   readonly envelope: ProcessCompletedEnvelope;
 }
@@ -49,6 +51,7 @@ export interface CompleteJobInput {
 export interface FailJobInput {
   readonly jobId: string;
   readonly workerId: string;
+  readonly attempt: number;
   readonly failureReason: string;
   readonly envelope: ProcessFailedEnvelope;
 }
@@ -56,6 +59,7 @@ export interface FailJobInput {
 export interface ReleaseAndResumeInput {
   readonly jobId: string;
   readonly workerId: string;
+  readonly attempt: number;
   readonly envelope: ProcessRequestedEnvelope;
 }
 
@@ -74,6 +78,7 @@ export interface MarkFailedFromDlqInput {
 export interface ProcessingJobRepositoryPort {
   upsertJob(input: UpsertProcessingJobInput): Promise<ProcessingJobRecord>;
   acquireLease(input: AcquireLeaseInput): Promise<ProcessingJobRecord | null>;
+  renewLease(input: AcquireLeaseInput): Promise<boolean>;
   releaseLease(input: { readonly jobId: string; readonly workerId: string }): Promise<void>;
   emitProgressEvent(envelope: ProcessProgressedEnvelope): Promise<void>;
   completeJob(input: CompleteJobInput): Promise<boolean>;
