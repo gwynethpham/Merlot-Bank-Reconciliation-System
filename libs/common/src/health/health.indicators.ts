@@ -1,5 +1,6 @@
 import { HeadBucketCommand, type S3Client } from '@aws-sdk/client-s3';
 import amqplib from 'amqplib';
+import type { MessageBus } from '../messaging/message-bus.port.js';
 import type { HealthCheckDetail, HealthIndicator } from './health.types.js';
 
 export interface PostgresQueryable {
@@ -59,10 +60,20 @@ export function createPostgresHealthIndicator(
 }
 
 export function createRabbitMqHealthIndicator(
-  url: string,
+  broker: string | Pick<MessageBus, 'isConnected'>,
   options?: { name?: string; timeoutMs?: number },
 ): HealthIndicator {
   const name = options?.name ?? 'rabbitmq';
+  if (typeof broker !== 'string') {
+    return {
+      name,
+      async check(): Promise<HealthCheckDetail> {
+        return broker.isConnected()
+          ? { status: 'up' }
+          : { status: 'down', message: 'Dependency unavailable' };
+      },
+    };
+  }
   const timeoutMs = options?.timeoutMs ?? 2000;
 
   return {
@@ -71,7 +82,7 @@ export function createRabbitMqHealthIndicator(
       let timedOut = false;
       let connection: Awaited<ReturnType<typeof amqplib.connect>> | undefined;
 
-      const connectPromise = amqplib.connect(url, { timeout: timeoutMs }).then((conn) => {
+      const connectPromise = amqplib.connect(broker, { timeout: timeoutMs }).then((conn) => {
         if (timedOut) {
           void conn.close().catch(() => undefined);
           return undefined;

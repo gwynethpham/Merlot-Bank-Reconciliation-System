@@ -3,9 +3,11 @@ import {
   type ProcessCompletedEnvelope,
   type ProcessFailedEnvelope,
   type ProcessProgressedEnvelope,
+  type ProcessRequestedEnvelope,
   type RoutingKey,
 } from '@bankrec/contracts';
-import type { Pool } from 'pg';
+import { type Pool, type PoolClient } from 'pg';
+import { buildResumeCommand } from '../../application/resume-command.js';
 import type {
   AcquireLeaseInput,
   CompleteJobInput,
@@ -48,6 +50,28 @@ function mapRow(row: ProcessingJobRow): ProcessingJobRecord {
     invalidRows: Number(row.invalid_rows),
     failureReason: row.failure_reason,
   };
+}
+
+async function enqueueResume(
+  client: PoolClient,
+  envelope: ProcessRequestedEnvelope,
+  minimumRepublishMs: number,
+): Promise<boolean> {
+  const result = await client.query(
+    `INSERT INTO ledger.outbox (id, routing_key, payload)
+     VALUES ($1, $2, $3::jsonb)
+     ON CONFLICT (id) DO UPDATE SET published_at = NULL, created_at = now()
+     WHERE ledger.outbox.published_at IS NOT NULL
+       AND ($4::double precision = 0
+         OR ledger.outbox.published_at <= now() - ($4 * interval '1 millisecond'))`,
+    [
+      envelope.messageId,
+      ROUTING_KEYS.PROCESS_REQUESTED,
+      JSON.stringify(envelope),
+      minimumRepublishMs,
+    ],
+  );
+  return result.rowCount === 1;
 }
 
 export class PostgresProcessingJobRepository implements ProcessingJobRepositoryPort {
@@ -100,14 +124,28 @@ export class PostgresProcessingJobRepository implements ProcessingJobRepositoryP
               locked_by = $1,
               lease_until = now() + ($2 * interval '1 millisecond')
         WHERE job_id = $3
+          AND attempt = $4
           AND status IN ('QUEUED', 'PROCESSING')
           AND (lease_until IS NULL OR lease_until < now())
         RETURNING *`,
-      [input.workerId, input.leaseDurationMs, input.jobId],
+      [input.workerId, input.leaseDurationMs, input.jobId, input.attempt],
     );
 
     const row = result.rows[0];
     return row ? mapRow(row) : null;
+  }
+
+  async renewLease(input: AcquireLeaseInput): Promise<boolean> {
+    const result = await this.pool.query(
+      `UPDATE ledger.processing_jobs
+          SET lease_until = clock_timestamp() + ($1 * interval '1 millisecond')
+        WHERE job_id = $2
+          AND locked_by = $3
+          AND attempt = $4
+          AND status = 'PROCESSING'`,
+      [input.leaseDurationMs, input.jobId, input.workerId, input.attempt],
+    );
+    return result.rowCount === 1;
   }
 
   async releaseLease(input: { readonly jobId: string; readonly workerId: string }): Promise<void> {
@@ -143,8 +181,9 @@ export class PostgresProcessingJobRepository implements ProcessingJobRepositoryP
                 lease_until = NULL
           WHERE job_id = $2
             AND locked_by = $3
+            AND attempt = $4
             AND status = 'PROCESSING'`,
-        [input.status, input.jobId, input.workerId],
+        [input.status, input.jobId, input.workerId, input.attempt],
       );
 
       if (update.rowCount === 0) {
@@ -182,8 +221,9 @@ export class PostgresProcessingJobRepository implements ProcessingJobRepositoryP
                 lease_until = NULL
           WHERE job_id = $2
             AND locked_by = $3
+            AND attempt = $4
             AND status = 'PROCESSING'`,
-        [input.failureReason, input.jobId, input.workerId],
+        [input.failureReason, input.jobId, input.workerId, input.attempt],
       );
 
       if (update.rowCount === 0) {
@@ -231,8 +271,9 @@ export class PostgresProcessingJobRepository implements ProcessingJobRepositoryP
                 lease_until = NULL
           WHERE job_id = $1
             AND locked_by = $2
+            AND attempt = $3
             AND status = 'PROCESSING'`,
-        [input.jobId, input.workerId],
+        [input.jobId, input.workerId, input.attempt],
       );
 
       if (update.rowCount === 0) {
@@ -240,12 +281,8 @@ export class PostgresProcessingJobRepository implements ProcessingJobRepositoryP
         return false;
       }
 
-      await client.query(
-        `INSERT INTO ledger.outbox (id, routing_key, payload)
-         VALUES ($1, $2, $3::jsonb)
-         ON CONFLICT (id) DO NOTHING`,
-        [input.envelope.messageId, ROUTING_KEYS.PROCESS_REQUESTED, JSON.stringify(input.envelope)],
-      );
+      // The previous publication may itself be the delivery being stopped.
+      await enqueueResume(client, input.envelope, 0);
 
       await client.query('COMMIT');
       return true;
@@ -254,6 +291,63 @@ export class PostgresProcessingJobRepository implements ProcessingJobRepositoryP
       throw err;
     } finally {
       client.release();
+    }
+  }
+
+  async recoverAbandonedJobs(
+    afterJobId: string | null,
+    limit: number,
+    minimumRepublishMs: number,
+  ): Promise<{ nextAfterJobId: string | null; enqueued: number }> {
+    const client = await this.pool.connect();
+    let discardClient = false;
+    try {
+      await client.query('BEGIN');
+      // Serialize recovery with lease acquisition and fenced batch commits (§5.1).
+      const { rows } = await client.query<ProcessingJobRow>(
+        `SELECT *
+           FROM ledger.processing_jobs
+          WHERE status = 'PROCESSING'
+            AND (lease_until IS NULL OR lease_until <= now())
+            AND ($1::uuid IS NULL OR job_id > $1)
+          ORDER BY job_id
+          LIMIT $2
+          FOR UPDATE SKIP LOCKED`,
+        [afterJobId, limit],
+      );
+
+      let enqueued = 0;
+      for (const row of rows) {
+        if (row.locked_by !== null || row.lease_until !== null) {
+          await client.query(
+            `UPDATE ledger.processing_jobs
+                SET locked_by = NULL, lease_until = NULL
+              WHERE job_id = $1`,
+            [row.job_id],
+          );
+        }
+
+        const job = mapRow(row);
+        const envelope = buildResumeCommand({ ...job, storageKey: `imports/${job.jobId}/source` });
+        if (await enqueueResume(client, envelope, minimumRepublishMs)) {
+          enqueued += 1;
+        }
+      }
+
+      await client.query('COMMIT');
+      return {
+        nextAfterJobId: rows.length === limit ? (rows.at(-1)?.job_id ?? null) : null,
+        enqueued,
+      };
+    } catch (error) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        discardClient = true;
+      }
+      throw error;
+    } finally {
+      client.release(discardClient);
     }
   }
 
@@ -281,7 +375,10 @@ export class PostgresProcessingJobRepository implements ProcessingJobRepositoryP
                 locked_by = NULL,
                 lease_until = NULL
           WHERE job_id = $2
-            AND (status IN ('QUEUED', 'PROCESSING') OR (status = 'FAILED' AND attempt < $3))
+            AND (
+              (status IN ('QUEUED', 'PROCESSING') AND attempt <= $3)
+              OR (status = 'FAILED' AND attempt < $3)
+            )
           RETURNING valid_rows, invalid_rows`,
         [input.failureReason, input.jobId, input.attempt, input.commandMessageId],
       );

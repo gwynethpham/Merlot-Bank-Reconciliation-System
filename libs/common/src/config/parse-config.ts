@@ -4,6 +4,13 @@ import { ConfigValidationError, type ConfigValidationIssue } from './config.erro
 export const BaseServiceEnvSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+  METRICS_INTERNAL_TOKEN: z
+    .string()
+    .optional()
+    .transform((value) => {
+      const trimmed = value?.trim();
+      return trimmed && trimmed.length > 0 ? trimmed : undefined;
+    }),
 });
 
 export type BaseServiceEnv = z.infer<typeof BaseServiceEnvSchema>;

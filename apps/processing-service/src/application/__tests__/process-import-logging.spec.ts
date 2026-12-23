@@ -43,6 +43,7 @@ describe('R-6 ProcessImportUseCase PII-Safe Error Logging', () => {
     const jobRepo: ProcessingJobRepositoryPort = {
       upsertJob: async () => ({ ...jobRecord, status: 'QUEUED' }),
       acquireLease: async () => jobRecord,
+      renewLease: async () => true,
       releaseLease: async () => undefined,
       emitProgressEvent: async () => undefined,
       completeJob: async () => true,

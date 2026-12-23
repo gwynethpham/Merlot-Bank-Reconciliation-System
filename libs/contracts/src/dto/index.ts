@@ -16,9 +16,11 @@ export {
   RowErrorCodeSchema,
   RowFieldErrorSchema,
   ErrorRowDtoSchema,
+  CursorPagedErrorRowsDtoSchema,
   PagedErrorRowsDtoSchema,
   type RowErrorCode,
   type RowFieldError,
   type ErrorRowDto,
+  type CursorPagedErrorRowsDto,
   type PagedErrorRowsDto,
 } from './error-row.dto.js';

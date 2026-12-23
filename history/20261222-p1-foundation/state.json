@@ -1,0 +1,152 @@
+{
+  "schema_version": "1.2",
+  "feature": "p1-foundation",
+  "title": "Phase 1 — Foundation (P1-01..P1-05)",
+  "mode": "auto",
+  "mode_escalated": "",
+  "publish_authorized": true,
+  "status": "completed",
+  "blocked_reason": "",
+  "current_stage": "done",
+  "created_at": "2026-12-22T16:28:00Z",
+  "updated_at": "2026-12-22T17:04:00Z",
+  "source": {
+    "type": "clickup",
+    "id": "1100320000234976",
+    "url": "https://app.clickup.com/1100320000031059/v/l/li/1100320000234976",
+    "tasks": [
+      { "key": "P1-01", "id": "z8qgvcru12", "url": "https://app.clickup.com/t/z8qgvcru12", "commit": "f51efb7", "comment_id": "1100320000405040", "checklist_id": "381e2a59-3ada-4697-9c33-da129eef4437" },
+      { "key": "P1-02", "id": "z8qgvcru13", "url": "https://app.clickup.com/t/z8qgvcru13", "commit": "34bb98b", "comment_id": "1100320000405041", "checklist_id": "45e66f1e-d241-45bb-b0c5-757906613413" },
+      { "key": "P1-03", "id": "z8qgvcru14", "url": "https://app.clickup.com/t/z8qgvcru14", "commit": "e8088fc", "comment_id": "1100320000405043", "checklist_id": "7621b789-18b3-415c-bbe2-1f6213e5a592" },
+      { "key": "P1-04", "id": "z8qgvcru15", "url": "https://app.clickup.com/t/z8qgvcru15", "commit": "9e2b7e9", "comment_id": "1100320000405044", "checklist_id": "dda1a1a6-688b-465b-8b44-0434504f4f7a" },
+      { "key": "P1-05", "id": "z8qgvcru16", "url": "https://app.clickup.com/t/z8qgvcru16", "commit": "c3d30ae", "comment_id": "1100320000405046", "checklist_id": "d26794de-f5f4-4682-a785-302c632efcb5" }
+    ]
+  },
+  "git": {
+    "base_commit": "7ef808f406c761c43cae8f5e79eb42184f7e9120",
+    "branch": "feat/p1-foundation",
+    "head_commit": "c3d30ae17284a31e909d7268bd1f9b848a881c77",
+    "pr_url": "https://github.com/gwynethpham/Merlot-Bank-Reconciliation-System-/pull/new/feat/p1-foundation"
+  },
+  "preflight": {
+    "dirty_files": []
+  },
+  "commands": {
+    "typecheck": "pnpm typecheck",
+    "lint": "pnpm lint",
+    "test": "pnpm test --runInBand",
+    "test_targeted": "pnpm test",
+    "e2e": ""
+  },
+  "baseline": {
+    "captured_at": "2026-12-22T16:28:00Z",
+    "results": {
+      "typecheck": { "exit_code": null, "errors": 0, "log": "logs/baseline-typecheck.log" },
+      "lint": { "exit_code": null, "errors": 0, "log": "logs/baseline-lint.log" },
+      "test": { "exit_code": null, "passed": 0, "failed": 0, "log": "logs/baseline-test.log" }
+    },
+    "preexisting_failures": [],
+    "not_run": [
+      "typecheck: greenfield repository at base_commit (no package.json/tsconfig yet; introduced by P1-01)",
+      "lint: greenfield repository at base_commit (no linter configured yet; introduced by P1-01)",
+      "test: greenfield repository at base_commit (no test runner configured yet; introduced by P1-01)"
+    ]
+  },
+  "assumptions": [
+    { "id": "A-1", "text": "Use ESM (type: module, NodeNext) across workspace packages to match NestJS 12 and uuid 14", "impact": "low", "decided_by": "auto" },
+    { "id": "A-2", "text": "Pin TypeScript to ~5.9.3 for typescript-eslint (<6.1) and ts-jest (<7) compatibility", "impact": "low", "decided_by": "auto" },
+    { "id": "A-3", "text": "Export fixed BANKREC_UUID_NAMESPACE constant from @bankrec/contracts for UUIDv5 determinism", "impact": "low", "decided_by": "auto" },
+    { "id": "A-4", "text": "identity.oauth_clients stores client_id, client_secret_hash, scopes, active, timestamps", "impact": "low", "decided_by": "auto" },
+    { "id": "A-5", "text": "Set RabbitMQ consumer_timeout = 3600000 (60 min) in docker/rabbitmq/rabbitmq.conf", "impact": "low", "decided_by": "auto" },
+    { "id": "A-6", "text": "DB schemas, tables, per-schema roles, and Docker images follow docs/instruction.md §6, §8, §10.3 verbatim", "impact": "high", "decided_by": "user" },
+    { "id": "A-7", "text": "Baseline committed on develop; P1-01..P1-05 packaged on feat/p1-foundation with Docker verification", "impact": "high", "decided_by": "user" }
+  ],
+  "budgets": {
+    "build_heal_per_task": 3,
+    "test_heal_per_run": 3,
+    "review_remediation_cycles": 2,
+    "build_reentries": 4
+  },
+  "counters": {
+    "build_heal_attempts": 0,
+    "test_heal_attempts": 0,
+    "review_remediation_cycles": 1,
+    "build_reentries": 1
+  },
+  "findings": [
+    { "id": "R-1", "severity": "HIGH", "confidence": "CONFIRMED", "source": "code-review", "location": "scripts/migrate.ts:228-246", "status": "fixed", "cycle": 1 },
+    { "id": "R-2", "severity": "HIGH", "confidence": "CONFIRMED", "source": "security-review", "location": "libs/common/src/http/problem.filter.ts:63-106", "status": "fixed", "cycle": 1 },
+    { "id": "R-3", "severity": "HIGH", "confidence": "CONFIRMED", "source": "security-review", "location": "libs/common/src/health/health.indicators.ts:9-94", "status": "fixed", "cycle": 1 },
+    { "id": "R-4", "severity": "HIGH", "confidence": "CONFIRMED", "source": "code-review", "location": "libs/common/src/logging/app-logger.service.ts:18-47", "status": "fixed", "cycle": 1 },
+    { "id": "R-5", "severity": "HIGH", "confidence": "CONFIRMED", "source": "code-review", "location": "tests/p1-foundation/compose.integration.spec.ts:33-67", "status": "fixed", "cycle": 1 },
+    { "id": "R-6", "severity": "MEDIUM", "confidence": "CONFIRMED", "source": "code-review", "location": "libs/common/src/health/health.indicators.ts:64-75", "status": "fixed", "cycle": 1 },
+    { "id": "R-7", "severity": "MEDIUM", "confidence": "CONFIRMED", "source": "security-review", "location": "libs/common/src/logging/pino-logger.ts:4-29", "status": "fixed", "cycle": 1 },
+    { "id": "R-8", "severity": "MEDIUM", "confidence": "CONFIRMED", "source": "security-review", "location": "libs/common/src/logging/correlation-id.middleware.ts:10-17", "status": "fixed", "cycle": 1 },
+    { "id": "R-9", "severity": "MEDIUM", "confidence": "CONFIRMED", "source": "security-review", "location": "docker/migrate/Dockerfile:18-37", "status": "fixed", "cycle": 1 },
+    { "id": "R-10", "severity": "LOW", "confidence": "CONFIRMED", "source": "code-review", "location": "package.json:12", "status": "fixed", "cycle": 1 },
+    { "id": "R-11", "severity": "LOW", "confidence": "CONFIRMED", "source": "code-review", "location": "tests/p1-foundation/migrations.integration.spec.ts:64-65", "status": "open", "cycle": 2 }
+  ],
+  "stages": {
+    "baseline": {
+      "status": "done"
+    },
+    "spec": {
+      "status": "done",
+      "artifact": "spec.md",
+      "ac_count": 16,
+      "lint_passed": true
+    },
+    "plan": {
+      "status": "done",
+      "artifact": "execution-plan.md",
+      "task_count": 5,
+      "wave_count": 3,
+      "ac_traceability_ok": true
+    },
+    "build": {
+      "status": "done",
+      "artifact": "build-log.md",
+      "scope_check_ok": true,
+      "suppression_hits_unjustified": 0
+    },
+    "test": {
+      "status": "done",
+      "artifact": "test-report.md",
+      "verdict": "PASS",
+      "fingerprint": "d932c4be9d9a907d432bc3beb9de43f6124c8ddd",
+      "new_failures_vs_baseline": 0
+    },
+    "review": {
+      "status": "done",
+      "artifact": "review-report.md",
+      "verdict": "APPROVED",
+      "fingerprint": "d932c4be9d9a907d432bc3beb9de43f6124c8ddd",
+      "reviewer": "subagent",
+      "security_review_ran": true
+    },
+    "verify": {
+      "status": "done",
+      "artifact": "verify-report.md"
+    },
+    "ship": {
+      "status": "done",
+      "artifact": "ship-summary.md",
+      "delivery_state": "pushed-awaiting-pr"
+    },
+    "ticket_report": {
+      "status": "posted",
+      "artifact": "ticket-report-p1-01.md..ticket-report-p1-05.md",
+      "task_id": "z8qgvcru12,z8qgvcru13,z8qgvcru14,z8qgvcru15,z8qgvcru16",
+      "comment_id": "1100320000405040,1100320000405041,1100320000405043,1100320000405044,1100320000405046",
+      "checklist_id": "381e2a59-3ada-4697-9c33-da129eef4437,45e66f1e-d241-45bb-b0c5-757906613413,7621b789-18b3-415c-bbe2-1f6213e5a592,dda1a1a6-688b-465b-8b44-0434504f4f7a,d26794de-f5f4-4682-a785-302c632efcb5",
+      "posted_at": "2026-12-22T17:03:54Z",
+      "error": ""
+    }
+  },
+  "verification": {
+    "status": "VERIFIED",
+    "fingerprint": "d932c4be9d9a907d432bc3beb9de43f6124c8ddd",
+    "head_commit": "c3d30ae17284a31e909d7268bd1f9b848a881c77",
+    "verified_at": "2026-12-22T17:01:05Z"
+  }
+}

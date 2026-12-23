@@ -204,9 +204,54 @@ describe('P2-01 Domain Row Validator (§6.1)', () => {
         }
       }
     });
+
+    it('P7-05 AC-5: supports Excel 1904 date system serials (including serial 0) equivalently to 1900', () => {
+      // 2026-12-23 10:30:00 +07:00 => 1900 serial 46379.4375, 1904 serial 44917.4375 (diff 1462 days)
+      const res1900 = validateRow(makeRow({ date: numberCell(46379.4375) }));
+      const res1904 = validateRow(
+        makeRow({
+          date: { kind: 'number', value: 44917.4375, rawText: '44917.4375', date1904: true },
+        }),
+      );
+      expect(res1900.ok).toBe(true);
+      expect(res1904.ok).toBe(true);
+      if (res1900.ok && res1904.ok) {
+        expect(res1904.transaction.occurredAtIso).toBe('2026-12-23T10:30:00+07:00');
+        expect(res1904.transaction.occurredAt.toISOString()).toBe(
+          res1900.transaction.occurredAt.toISOString(),
+        );
+      }
+
+      // 1904 serial 0 is valid (01/01/1904 00:00:00+07:00); 1900 serial 0 is invalid.
+      const zero1904 = validateRow(
+        makeRow({ date: { kind: 'number', value: 0, rawText: '0', date1904: true } }),
+      );
+      expect(zero1904.ok).toBe(true);
+      if (zero1904.ok) {
+        expect(zero1904.transaction.occurredAtIso).toBe('1904-01-01T00:00:00+07:00');
+      }
+      const zero1900 = validateRow(makeRow({ date: numberCell(0) }));
+      expect(zero1900.ok).toBe(false);
+
+      // 1904 serial 60 is real (01/03/1904, since 1904 is a real leap year).
+      const sixty1904 = validateRow(
+        makeRow({ date: { kind: 'number', value: 60, rawText: '60', date1904: true } }),
+      );
+      expect(sixty1904.ok).toBe(true);
+      if (sixty1904.ok) {
+        expect(sixty1904.transaction.occurredAtIso).toBe('1904-03-01T00:00:00+07:00');
+      }
+    });
   });
 
   describe('AC-4: content rules and multi-error collection', () => {
+    it('P7-10 AC-7 strips the report escape from leading tab and carriage return content', () => {
+      for (const content of ["'\tGiao dich", "'\rGiao dich"]) {
+        const result = validateRow(makeRow({ content: textCell(content) }));
+        expect(result).toMatchObject({ ok: true, transaction: { content: 'Giao dich' } });
+      }
+    });
+
     it('AC-4: strips one leading quote before =, +, -, @, enforces length, and collects all row errors', () => {
       for (const [input, expected] of [
         ["'=SUM(A1)", '=SUM(A1)'],
