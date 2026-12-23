@@ -1,0 +1,64 @@
+terraform {
+  required_version = ">= 1.10"
+
+  required_providers {
+    docker = {
+      source  = "kreuzwerker/docker"
+      version = "~> 3.0"
+    }
+  }
+
+  backend "s3" {
+    bucket       = "bankrec-tfstate-<account-id>"
+    key          = "dev/terraform.tfstate"
+    region       = "ap-southeast-1"
+    encrypt      = true
+    use_lockfile = true
+  }
+}
+
+provider "docker" {
+  host     = "ssh://${var.vps_user}@${var.vps_host}:22"
+  ssh_opts = ["-o", "StrictHostKeyChecking=accept-new", "-i", var.ssh_key_path]
+}
+
+module "runtime" {
+  source = "../../modules/runtime_docker"
+
+  env_name               = "dev"
+  run_apps_in_containers = true
+  registry               = var.registry
+  image_tag              = var.image_tag
+  bind_ip                = "127.0.0.1" # Only Caddy publishes ports 80/443 publicly (§10.4)
+  enable_tls             = true
+  domain                 = var.domain
+
+  postgres_password = var.postgres_password
+  rabbitmq_password = var.rabbitmq_password
+  s3_access_key     = var.s3_access_key
+  s3_secret_key     = var.s3_secret_key
+
+  app_env_overrides = {
+    identity-service = [
+      "IDENTITY_DB_USER=identity_svc",
+      "IDENTITY_DB_PASSWORD=${var.identity_db_password}",
+      "JWT_PRIVATE_KEY_PEM=${var.jwt_private_key_pem}",
+      "JWT_ISSUER=bankrec-identity",
+      "JWT_AUDIENCE=bankrec-api",
+    ]
+    import-service = [
+      "IMPORT_DB_USER=import_svc",
+      "IMPORT_DB_PASSWORD=${var.import_db_password}",
+      "INTERNAL_API_TOKEN=${var.internal_api_token}",
+      "JWT_ISSUER=bankrec-identity",
+      "JWT_AUDIENCE=bankrec-api",
+    ]
+    processing-service = [
+      "LEDGER_DB_USER=ledger_svc",
+      "LEDGER_DB_PASSWORD=${var.ledger_db_password}",
+      "INTERNAL_API_TOKEN=${var.internal_api_token}",
+      "BATCH_SIZE=10000",
+      "PREFETCH=1",
+    ]
+  }
+}

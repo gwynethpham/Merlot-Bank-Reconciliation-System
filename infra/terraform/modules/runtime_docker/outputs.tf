@@ -31,3 +31,13 @@ output "backing_containers" {
     seaweedfs = docker_container.seaweedfs.name
   }
 }
+
+output "app_containers" {
+  description = "Map of application container names when run_apps_in_containers is true."
+  value       = { for k, v in docker_container.app : k => v.name }
+}
+
+output "caddy_container" {
+  description = "Caddy TLS reverse proxy container name when enable_tls is true (null otherwise)."
+  value       = var.enable_tls ? docker_container.caddy[0].name : null
+}
