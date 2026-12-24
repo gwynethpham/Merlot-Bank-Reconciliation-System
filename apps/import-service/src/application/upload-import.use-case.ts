@@ -101,7 +101,7 @@ export class UploadImportUseCase {
         },
       });
     } catch (err: unknown) {
-      await this.storage.deleteObject(storageKey).catch(() => undefined);
+      await this.deleteObjectOrEnqueueCleanup(jobId, storageKey);
       await this.repo.deleteUploadingJob(jobId).catch(() => undefined);
       throw this.mapUploadError(err);
     }
@@ -142,9 +142,53 @@ export class UploadImportUseCase {
         body: toJobStatusDto(finalized.job),
       };
     } catch (err: unknown) {
-      await this.storage.deleteObject(storageKey).catch(() => undefined);
+      // Reconcile persisted job state before deleting S3 source on ambiguous commit errors (P7-17, R-1).
+      // Never swallow a reconciliation DB error into null: if state is unknown, leave cleanup to the reaper.
+      let persisted: ImportJobRecord | null;
+      try {
+        persisted = await this.repo.findById(jobId);
+      } catch (reconcileErr: unknown) {
+        this.logger.warn(
+          {
+            event: 'upload_finalization_reconciliation_failed',
+            jobId,
+            errorName: reconcileErr instanceof Error ? reconcileErr.name : typeof reconcileErr,
+          },
+          UploadImportUseCase.name,
+        );
+        throw err;
+      }
+
+      if (persisted && persisted.status !== 'UPLOADING') {
+        this.logger.warn(
+          {
+            event: 'upload_finalization_reconciled_committed',
+            jobId,
+            status: persisted.status,
+          },
+          UploadImportUseCase.name,
+        );
+        throw err;
+      }
+
+      await this.deleteObjectOrEnqueueCleanup(jobId, storageKey);
       await this.repo.deleteUploadingJob(jobId).catch(() => undefined);
       throw err;
+    }
+  }
+
+  private async deleteObjectOrEnqueueCleanup(jobId: string, storageKey: string): Promise<void> {
+    try {
+      await this.storage.deleteObject(storageKey);
+    } catch (deleteErr: unknown) {
+      const errorName = deleteErr instanceof Error ? deleteErr.name : typeof deleteErr;
+      this.logger.warn(
+        { event: 'upload_cleanup_enqueued', jobId, errorName },
+        UploadImportUseCase.name,
+      );
+      await this.repo
+        .enqueueObjectCleanup({ storageKey, jobId, lastError: errorName })
+        .catch(() => undefined);
     }
   }
 

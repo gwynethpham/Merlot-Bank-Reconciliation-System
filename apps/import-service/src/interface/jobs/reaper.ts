@@ -7,6 +7,7 @@ export interface ImportReaperOptions {
   readonly idempotencyTtlMs: number;
   readonly intervalMs: number;
   readonly batchLimit?: number;
+  readonly cleanupRetryBaseMs?: number;
   readonly logger?: PinoLogger;
 }
 
@@ -27,6 +28,7 @@ export class ImportReaperJob {
   private running = false;
   private inFlight: Promise<ReaperSweepResult> | null = null;
   private readonly batchLimit: number;
+  private readonly cleanupRetryBaseMs: number;
 
   constructor(
     private readonly repo: ImportJobRepositoryPort,
@@ -34,6 +36,7 @@ export class ImportReaperJob {
     private readonly options: ImportReaperOptions,
   ) {
     this.batchLimit = options.batchLimit ?? 100;
+    this.cleanupRetryBaseMs = options.cleanupRetryBaseMs ?? 1000;
   }
 
   start(): void {
@@ -95,19 +98,35 @@ export class ImportReaperJob {
         this.batchLimit,
       );
 
+      const pendingCleanups = await this.repo.claimPendingObjectCleanups(this.batchLimit);
       let deletedObjectsCount = 0;
-      for (const stale of staleJobs) {
+      for (const cleanup of pendingCleanups) {
         try {
-          await this.storage.deleteObject(stale.storageKey);
+          await this.storage.deleteObject(cleanup.storageKey);
+          await this.repo.completeObjectCleanup(cleanup.storageKey);
           deletedObjectsCount += 1;
         } catch (err: unknown) {
+          const errorName = err instanceof Error ? err.name : typeof err;
+          const backoffMs = Math.min(
+            300_000,
+            this.cleanupRetryBaseMs * 2 ** Math.min(cleanup.attempts, 8),
+          );
+          await this.repo
+            .rescheduleObjectCleanup({
+              storageKey: cleanup.storageKey,
+              errorName,
+              backoffMs,
+            })
+            .catch(() => undefined);
           this.options.logger?.warn(
             {
               event: 'reaper_s3_delete_failed',
-              jobId: stale.id,
-              errorName: err instanceof Error ? err.name : typeof err,
+              jobId: cleanup.jobId,
+              attempts: cleanup.attempts + 1,
+              backoffMs,
+              errorName,
             },
-            'Failed to delete partial S3 object for reaped upload',
+            'Failed to delete partial S3 object; rescheduled durable cleanup retry',
           );
         }
       }

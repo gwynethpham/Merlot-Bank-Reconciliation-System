@@ -1,0 +1,25 @@
+# Copy to terraform.tfvars (never commit) or provide secrets via TF_VAR_* in CI.
+# Matches docs/instruction.md §10.4.
+
+vps_host     = "203.0.113.10"
+vps_user     = "deploy"
+vps_ssh_port = 2222
+ssh_key_path = "~/.ssh/bankrec_dev_ed25519"
+domain       = "dev.bankrec.example.com"
+registry     = "ghcr.io/your-org"
+image_tag    = "replace-with-git-sha"
+
+# Shared VPS whose host nginx owns 80/443 (see infra/nginx/bankrec-dev.conf.example).
+behind_host_proxy = true
+edge_host_port    = 8480
+
+# Pass all secrets via environment variables (TF_VAR_*) in GitHub Actions:
+# postgres_password    = "<set-via-TF_VAR_postgres_password>"
+# rabbitmq_password    = "<set-via-TF_VAR_rabbitmq_password>"
+# s3_access_key        = "<set-via-TF_VAR_s3_access_key>"
+# s3_secret_key        = "<set-via-TF_VAR_s3_secret_key>"
+# identity_db_password = "<set-via-TF_VAR_identity_db_password>"
+# import_db_password   = "<set-via-TF_VAR_import_db_password>"
+# ledger_db_password   = "<set-via-TF_VAR_ledger_db_password>"
+# internal_api_token   = "<set-via-TF_VAR_internal_api_token>"
+# jwt_private_key_pem  = "<set-via-TF_VAR_jwt_private_key_pem>"

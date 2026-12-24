@@ -117,4 +117,19 @@ describe('P2-02 CSV Streaming Parser', () => {
     expect(source.destroyed).toBe(true);
     expect(replay.listenerCount('drain')).toBe(0);
   });
+
+  it('P7-15 AC-15: rejects CSV records exceeding maxRecordBytes with UnrecoverableFileError(CORRUPT_FILE)', async () => {
+    const csv = `date,content,amount,type\n23/12/2026 10:00:00,${'X'.repeat(4096)},100.000,Deposit\n`;
+    const parser = new CsvFileParser({ maxRecordBytes: 1024 });
+    const collect = async (): Promise<void> => {
+      for await (const _row of parser.parse({ kind: 'buffer', buffer: Buffer.from(csv, 'utf8') })) {
+        // Expect failure on oversized record
+      }
+    };
+
+    await expect(collect()).rejects.toMatchObject({
+      name: 'UnrecoverableFileError',
+      code: 'CORRUPT_FILE',
+    });
+  });
 });

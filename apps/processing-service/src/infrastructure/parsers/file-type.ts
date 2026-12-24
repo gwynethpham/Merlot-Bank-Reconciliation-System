@@ -202,7 +202,7 @@ export async function peekStreamFileType(
   return { fileType, stream: replay };
 }
 
-interface RandomAccessReader {
+export interface RandomAccessReader {
   readonly size: number;
   readAt(offset: number, length: number): Promise<Buffer>;
 }
@@ -704,6 +704,103 @@ export async function verifyActualZipInflatedSize(
   }
 
   return actualTotalBytes;
+}
+
+/**
+ * Opens a streaming decompressed Readable for a single validated ZIP entry in fixed 64 KiB chunks.
+ * Supports stored (method 0) and deflate (method 8) entries without materializing the archive in RAM.
+ */
+export async function openZipEntryStream(
+  reader: RandomAccessReader,
+  entry: ZipEntryMetadata,
+): Promise<Readable> {
+  if (entry.localHeaderOffset + 30 > reader.size) {
+    throw new UnrecoverableFileError(
+      'CORRUPT_FILE',
+      'Invalid XLSX archive: local file header offset out of bounds',
+    );
+  }
+
+  const fixedLocalHdr = await reader.readAt(entry.localHeaderOffset, 30);
+  if (fixedLocalHdr.length < 30 || fixedLocalHdr.readUInt32LE(0) !== 0x04034b50) {
+    throw new UnrecoverableFileError(
+      'CORRUPT_FILE',
+      'Invalid XLSX archive: invalid local file header signature',
+    );
+  }
+
+  const localNameLen = fixedLocalHdr.readUInt16LE(26);
+  const localExtraLen = fixedLocalHdr.readUInt16LE(28);
+  const dataOffset = entry.localHeaderOffset + 30 + localNameLen + localExtraLen;
+
+  if (dataOffset + entry.compressedSize > reader.size) {
+    throw new UnrecoverableFileError(
+      'CORRUPT_FILE',
+      'Invalid XLSX archive: entry compressed payload exceeds archive bounds',
+    );
+  }
+
+  async function* readEntryRawChunks(): AsyncGenerator<Buffer> {
+    let remaining = entry.compressedSize;
+    let cursor = dataOffset;
+    while (remaining > 0) {
+      const toRead = Math.min(remaining, STREAM_CHUNK_SIZE);
+      const chunk = await reader.readAt(cursor, toRead);
+      if (chunk.length === 0) {
+        throw new UnrecoverableFileError(
+          'CORRUPT_FILE',
+          'Invalid XLSX archive: unexpected EOF while reading ZIP entry',
+        );
+      }
+      yield chunk;
+      cursor += chunk.length;
+      remaining -= chunk.length;
+    }
+  }
+
+  const rawStream = Readable.from(readEntryRawChunks());
+
+  if (entry.compressionMethod === 0) {
+    return rawStream;
+  }
+
+  if (entry.compressionMethod !== 8) {
+    rawStream.destroy();
+    throw new UnrecoverableFileError(
+      'UNSUPPORTED_FILE_TYPE',
+      `Unsupported ZIP compression method (${entry.compressionMethod}) in XLSX archive`,
+    );
+  }
+
+  const inflate = createInflateRaw();
+  rawStream.on('error', (err) => {
+    inflate.destroy(err);
+  });
+  inflate.on('close', () => {
+    if (!rawStream.destroyed) {
+      rawStream.destroy();
+    }
+  });
+  rawStream.pipe(inflate);
+  return inflate;
+}
+
+export async function readZipEntryUtf8(
+  reader: RandomAccessReader,
+  entry: ZipEntryMetadata,
+): Promise<string> {
+  const stream = await openZipEntryStream(reader, entry);
+  const chunks: Buffer[] = [];
+  try {
+    for await (const chunk of stream) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
+    }
+  } finally {
+    if (!stream.destroyed) {
+      stream.destroy();
+    }
+  }
+  return Buffer.concat(chunks).toString('utf8');
 }
 
 export function createBufferRandomAccessReader(buffer: Buffer): RandomAccessReader {

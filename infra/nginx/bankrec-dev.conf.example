@@ -1,0 +1,35 @@
+# Host nginx vhost for the bankrec dev VPS when the host nginx already owns 80/443
+# (Terraform envs/dev: behind_host_proxy = true). See docs/vps-dev-deployment.md §2.
+#
+# Install (replace dev.bankrec.example.com with DEV_DOMAIN, 8480 with DEV_EDGE_HOST_PORT):
+#   sudo cp bankrec-dev.conf.example /etc/nginx/sites-available/bankrec-dev.conf
+#   sudo ln -s /etc/nginx/sites-available/bankrec-dev.conf /etc/nginx/sites-enabled/
+#   sudo nginx -t && sudo systemctl reload nginx
+#   sudo certbot --nginx -d dev.bankrec.example.com   # adds the 443 server block + redirect
+#
+# Path routing (/oauth/*, /.well-known/*, /v1/* and 404 for everything else, including
+# /metrics and /internal/*) stays in the Terraform-managed Caddy container; nginx only
+# terminates TLS and forwards every request to it on loopback.
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name dev.bankrec.example.com;
+
+    # import-service MAX_FILE_SIZE defaults to 500 MiB; leave headroom for multipart framing.
+    client_max_body_size 510m;
+    # Stream uploads and error-report downloads instead of buffering them on disk (§5, §7).
+    proxy_request_buffering off;
+    proxy_buffering off;
+    proxy_read_timeout 300s;
+    proxy_send_timeout 300s;
+
+    location / {
+        proxy_pass http://127.0.0.1:8480;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}

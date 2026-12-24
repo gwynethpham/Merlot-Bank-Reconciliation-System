@@ -1,11 +1,13 @@
 import {
   ENVELOPE_VERSION,
+  QUEUES,
   ROUTING_KEYS,
   commandMessageId,
   type ProcessFailedEnvelope,
   type ProcessRequestedEnvelope,
 } from '@bankrec/contracts';
 import type { PinoLogger } from '@bankrec/common';
+import type { ProcessingMetricsPort } from './ports/processing-metrics.port.js';
 import type { ProcessingJobRepositoryPort } from './ports/processing-job.repository.port.js';
 import { computeEventSeq } from './progress-throttle.js';
 
@@ -15,6 +17,7 @@ export class HandleDlqUseCase {
   constructor(
     private readonly jobRepo: ProcessingJobRepositoryPort,
     private readonly logger?: PinoLogger,
+    private readonly metrics?: Pick<ProcessingMetricsPort, 'incDlqMessages' | 'incDlqDepth'>,
   ) {}
 
   async execute(envelope: ProcessRequestedEnvelope): Promise<void> {
@@ -46,6 +49,11 @@ export class HandleDlqUseCase {
         };
       },
     });
+
+    this.metrics?.incDlqMessages(QUEUES.IMPORT_COMMANDS_DLQ);
+    if (updated) {
+      this.metrics?.incDlqDepth(QUEUES.IMPORT_COMMANDS_DLQ, 1);
+    }
 
     this.logger?.warn(
       {

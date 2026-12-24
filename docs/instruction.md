@@ -52,11 +52,11 @@ date                 content         amount    type
 | Broker | **RabbitMQ 4.x**, quorum queues. |
 
 Assumptions that are not confirmed must be listed in the README under *Assumptions*:
-`content` max length 2000 chars; only `.xlsx` (not legacy `.xls`); every sheet in a
-workbook has the same header; CSV is UTF-8 (a UTF-8 BOM is accepted and stripped); unsigned
+`content` max length 2000 chars; only `.xlsx` (not legacy `.xls`); every non-blank sheet in a
+workbook has the required header; CSV is UTF-8 (a UTF-8 BOM is accepted and stripped); unsigned
 amounts take the sign of `type`; XLSX numeric amounts are whole VND (see above); XLSX native
 dates are Vietnam wall-clock time; a content cell starting with `'` followed by `=`, `+`, `-`
-or `@` has that one `'` removed on import (it was added by our own error report, section 7);
+or `@`, tab, or carriage return has that one `'` removed on import (it was added by our own error report, section 7);
 source files and error rows are retained 90 days (open item, section 14).
 
 ## 3. Architecture
@@ -128,6 +128,7 @@ No job may stay in a non-terminal state forever:
 | Client disconnects during upload | Import **reaper** (every minute): `UPLOADING` older than `UPLOAD_TIMEOUT` (default 30 min) | `FAILED` (`UPLOAD_ABORTED`), partial object deleted |
 | Command exceeds `x-delivery-limit` | Processing **DLQ consumer** on `import.commands.dlq` | processing job `FAILED` (`DELIVERY_LIMIT_EXCEEDED`), `import.process.failed` event through the outbox |
 | Unrecoverable file (corrupt zip, bad header, zip bomb) | Processing worker | `FAILED` immediately, message acked (no redelivery) |
+| Worker crashes or a resume delivery is lost | Processing lease recovery sweep: `PROCESSING` with an expired or released lease | Resume from the committed checkpoint through the ledger outbox |
 | Idempotency keys older than 24 h | Import reaper | `idempotency_key` set to `NULL` |
 
 ### 3.4 Scaling
@@ -182,7 +183,7 @@ but have no additional effect. Every layer has its own key and its own enforceme
 | File | SHA-256 `checksum` | check + insert under `pg_advisory_xact_lock(hashtext(checksum))` | `AWAITING_CONFIRMATION`; the client decides |
 | Outbox -> broker | `messageId` | `PRIMARY KEY` on outbox, deterministic id for commands | Relay may publish twice; consumers drop it |
 | Event consumer (Import) | `messageId` | `import.inbox(message_id PRIMARY KEY)` in the same transaction as the update | `INSERT ... ON CONFLICT DO NOTHING`, 0 rows -> ack and skip |
-| Command consumer (Processing) | `job_id` | `ledger.processing_jobs` primary key + lease | Terminal -> ack and re-emit result; locked by a live worker -> ack and drop |
+| Command consumer (Processing) | `job_id` | `ledger.processing_jobs` primary key + lease | Terminal -> ack and re-emit result; locked by a live worker -> ack the duplicate; a recovery sweep durably resumes an abandoned lease |
 | Row | `(job_id, sheet_no, row_no)` | `UNIQUE` on `ledger.transactions` and `ledger.row_errors` | Write fails -> batch rolls back -> worker stops (last line of defence; fencing in rule 4 normally prevents it) |
 | Object storage | `imports/{jobId}/source` | deterministic key | Retried upload overwrites the same object |
 
@@ -222,7 +223,7 @@ but have no additional effect. Every layer has its own key and its own enforceme
 5. **Natural key does not exist** (identical rows are valid). Row identity is therefore
    *positional*: `(job_id, sheet_no, row_no)`. This prevents duplicates caused by
    redelivery without forbidding identical content on different rows.
-6. **Confirm / cancel / retry are idempotent**: repeating them returns the current state.
+6. **Confirm / cancel / retry are idempotent**: repeating them returns the current state (`confirm` on `QUEUED`, `PROCESSING`, `COMPLETED`, `COMPLETED_WITH_ERRORS`, or `FAILED` returns `200` with current job status; `cancel` on `CANCELLED` returns `200`; `retry` on `QUEUED`/`PROCESSING` with `attempt > 1` returns `200`). Invalid transitions return `409 application/problem+json`.
 7. Never claim "exactly once". State "at-least-once delivery with idempotent processing" in the README.
 8. **Graceful shutdown.** On `SIGTERM` a worker finishes (or rolls back) its current batch, then in
    one transaction releases the lease (`locked_by = NULL, lease_until = NULL`) and writes a
@@ -335,11 +336,11 @@ position and error code, **never** row content.
 | Field | Rule | Error code |
 |---|---|---|
 | `date` | `dd/MM/yyyy HH:mm:ss`, must be a real calendar date; for XLSX also accept a native date cell or Excel serial number, read as Vietnam wall-clock time (`+07:00`) | `INVALID_DATE` |
-| `content` | trimmed, non-empty, max 2000 chars; one leading `'` before `=`, `+`, `-`, `@` is removed (re-upload of our error report) | `INVALID_CONTENT` |
+| `content` | trimmed, non-empty, max 2000 chars; one leading `'` before `=`, `+`, `-`, `@`, tab, or carriage return is removed (re-upload of our error report) | `INVALID_CONTENT` |
 | `amount` | text: optional sign, then digits grouped by `.` in threes (`100.000`, `1.250.000`) or plain digits; XLSX numeric cell: accepted only if it is a whole number. Zero is invalid. Must fit in `bigint` | `INVALID_AMOUNT` |
 | `type` | `Deposit` or `Withdraw`, case-insensitive, trimmed | `INVALID_TYPE` |
 | sign vs type | explicit `+` requires Deposit, explicit `-` requires Withdraw; an unsigned amount takes the sign of `type` | `SIGN_TYPE_MISMATCH` |
-| structure | header present (case-insensitive, trimmed), 4 columns, extra columns ignored (so the error CSV can be re-uploaded). A missing header fails the **whole file** (job `FAILED`, reason `INVALID_HEADER`); fully empty rows are skipped, not reported | `INVALID_HEADER` |
+| structure | header present (case-insensitive, trimmed), 4 columns, extra columns ignored (so the error CSV can be re-uploaded). A non-blank sheet without a required header fails the **whole file** before ledger writes (job `FAILED`, reason `INVALID_HEADER`). Fully empty sheets and rows are skipped | `INVALID_HEADER` |
 
 A row collects **all** its errors (not only the first) so the report is useful in one pass.
 
@@ -362,8 +363,12 @@ Base path `/v1`. All endpoints except `/oauth/token` require `Authorization: Bea
 | `GET /v1/imports/{id}/errors` | Paged error rows; `?format=csv` downloads the report |
 
 Responses: `202` queued; `201` with `AWAITING_CONFIRMATION`; `200` replayed or status;
-`409` request in progress; `413` file too large; `415` unsupported file; `422` key
-reused with a different file; `401/403` auth. Errors use RFC 9457 `application/problem+json`.
+`409` request in progress or invalid lifecycle transition; `413` file too large; `415` unsupported file; `422` key
+reused with a different file; `429` rate limit exceeded (with `Retry-After`); `401/403` auth. Errors use RFC 9457 `application/problem+json`.
+
+`Idempotency-Key` recommends UUIDs; for backwards compatibility, any 1–128 printable non-whitespace ASCII token is accepted. Replays include `Idempotent-Replayed: true`.
+
+JSON error pages (`GET /v1/imports/{id}/errors?format=json&cursor=...&limit=100`) return cursor-paginated `{ jobId, fileName, items, limit, nextCursor }` matching `CursorPagedErrorRowsDtoSchema` in `@bankrec/contracts`.
 
 Duplicate warning example:
 
@@ -376,11 +381,19 @@ Duplicate warning example:
 }
 ```
 
+Checksum matching is global. The warning includes `duplicateOf.jobId`, `fileName` and
+`validRows` even if a different OAuth client uploaded the earlier file. Status and error
+report access is scoped to the uploader of each job, so the other client receives `404`
+when querying that earlier job. Use the top-level `jobId` to confirm, cancel or query the
+current upload.
+
 The error CSV keeps the 4 original columns first, then `error_codes` and `error_message`.
-Cells starting with `=`, `+`, `-`, `@` in the **content** column are prefixed with `'`
-to prevent spreadsheet formula injection (the importer strips that `'` again, section 6.1).
-The `amount` column is exported as the original raw text, so the leading `+`/`-` sign is
-kept; the report is streamed, never built in memory.
+In `date`, `content` and `type`, cells starting with `=`, `+`, `-`, `@`, tab or carriage
+return are prefixed with `'` for spreadsheet safety. The importer removes this prefix from
+`content` on re-upload and applies the usual trimming (section 6.1).
+An `amount` that matches the VND literal grammar in section 6.1 is exported verbatim,
+including its original sign and grouping. Other amount text receives the same prefix guard.
+The report is streamed end to end.
 
 ## 8. Technology stack
 
@@ -444,7 +457,7 @@ kept; the report is streamed, never built in memory.
 | PostgreSQL 18 | container | container + volume + nightly `pg_dump` | RDS | RDS Multi-AZ |
 | RabbitMQ 4.2 | container | container | Amazon MQ, single instance | Amazon MQ, cluster Multi-AZ |
 | Object storage | SeaweedFS container | SeaweedFS container | S3 | S3, versioned |
-| TLS / edge | none (localhost) | Caddy + Let's Encrypt | ALB + ACM | ALB + ACM + WAF |
+| TLS / edge | none (localhost) | Caddy + Let's Encrypt | CloudFront (default `*.cloudfront.net` cert) → VPC origin → internal ALB | same + CloudFront WAF (optional custom domain via us-east-1 ACM) |
 | Secrets | git-ignored `.tfvars` / `.env` | `TF_VAR_*` from CI secrets | Secrets Manager | Secrets Manager |
 
 Local and Dev share **one module** (`runtime_docker`); only the Docker host differs
@@ -741,8 +754,15 @@ Design notes for the AWS stack:
 - **Database roles and schemas** are created by the migration job, not by Terraform,
   to avoid needing network access to the database from the Terraform runner.
 - **RabbitMQ topology** is declared by the applications (section 4), not by Terraform.
-- **ALB**: HTTPS with ACM; raise `idle_timeout` (up to 4000 s) because uploads stream through the API.
-  For very large files in production, add a presigned multipart upload flow later.
+- **Edge**: CloudFront terminates public TLS with its AWS-generated `dxxxx.cloudfront.net` domain and certificate
+  (no Route 53, ACM, or external DNS required) and forwards to an **internal** ALB in the private app subnets
+  through a CloudFront **VPC origin** (ALB security group admits only the CloudFront origin-facing prefix list).
+  Caching is disabled and all viewer headers/cookies/query strings are forwarded (`Managed-AllViewer`).
+  A custom hostname is optional: request a us-east-1 ACM certificate, add its validation CNAME and a CNAME to the
+  CloudFront domain at any DNS provider, then set `custom_domain` + `custom_domain_certificate_arn`.
+- **Upload timeouts**: CloudFront waits at most `cloudfront_origin_read_timeout` (default 60 s, up to 180 s with a
+  quota increase) for an origin response, so the ALB `idle_timeout` (up to 4000 s) no longer bounds long requests.
+  For very large files in production, use the presigned multipart upload flow.
 - **Amazon MQ for RabbitMQ 4 does not publish per-queue CloudWatch metrics.** The
   `aws_queue_metrics` module runs a Lambda every minute (EventBridge Scheduler) that queries the RabbitMQ
   management API and publishes `QueueReady` and `DlqReady` custom metrics. Use them for
@@ -768,7 +788,7 @@ Design notes for the AWS stack:
 | Trigger | Actions | Tier |
 |---|---|---|
 | Pull request / push | lint, typecheck, unit tests, integration tests (Testcontainers), `docker compose build`, `terraform fmt -check`, `validate` for every env, `tflint`, `trivy config` | T2 |
-| Pull request | `plan` for changed envs (needs OIDC role) | T3 |
+| Pull request | credentialless `fmt`/`validate` (trusted manual dispatch runs credentialed `plan` under `<env>-plan` OIDC role) | T3 |
 | Merge to `main` | build and push images to GHCR (tag = git SHA), `apply` **dev** | T3 |
 | Tag `v*` | push images to ECR, `apply` **staging** automatically, **production** after manual approval (GitHub Environment) | T3 |
 
@@ -781,7 +801,12 @@ Rollback: re-apply with the previous `image_tag`.
 
 - All endpoints behind JWT (RS256), short-lived tokens, scopes such as `imports:write`, `imports:read`.
   `uploaded_by` is the `client_id`; give each person or system its own client if individual audit is needed.
-- TLS everywhere outside localhost (ALB/ACM, Caddy), AMQPS to the broker, encrypted RDS and S3.
+- TLS everywhere outside localhost (ALB/ACM, Caddy), AMQPS to the broker, verified PostgreSQL TLS (`POSTGRES_SSL=true`, optional `POSTGRES_SSL_CA_PATH`, `rejectUnauthorized: true`) for services and `scripts/migrate.ts`, and encrypted S3.
+  - **Non-local transport inventory**:
+    - Public edge → CloudFront HTTPS (AWS-managed `*.cloudfront.net` certificate, or TLSv1.2_2021 with a custom-domain ACM certificate) → VPC origin → internal ALB over HTTP on the private AWS network (documented exception: the ALB has no public endpoint and accepts only CloudFront origin-facing traffic), or Caddy (VPS Let's Encrypt HTTPS).
+    - Services/Migrate → RDS PostgreSQL (`POSTGRES_SSL=true` verified TLS) and Amazon MQ (`amqps://:5671`).
+    - Services → Amazon S3 (HTTPS over S3 Gateway VPC endpoint) or VPS SeaweedFS (pinned `chrislusf/seaweedfs:4.59` with fail-closed identities and optional `enable_internal_tls = true` HTTPS/AMQPS/Postgres TLS via `/etc/bankrec/tls`).
+    - AWS Service Connect (`import-service` → `identity-service` JWKS & `processing-service` internal errors): supports native ECS Service Connect mTLS when both `service_connect_tls_pca_arn` and `service_connect_tls_role_arn` are supplied (application containers always call local Envoy over loopback `http://`, and Envoy upgrades proxy-to-proxy network traffic to mTLS); when ACM Private CA is omitted in staging/cost-constrained accounts, private-subnet VPC traffic is restricted by per-service security groups plus `X-Internal-Token` (documented exception).
 - Streaming upload with `MAX_FILE_SIZE` guardrail, magic-byte check, zip-bomb limits, per-client rate limiting.
 - Least-privilege IAM and database roles (one role per schema).
 - No secrets in the repository or in logs; no row content in logs; CSV formula-injection guard on exported error reports.

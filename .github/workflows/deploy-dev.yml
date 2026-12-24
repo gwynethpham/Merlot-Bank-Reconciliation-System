@@ -1,0 +1,174 @@
+name: Deploy Dev (VPS)
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 'Optional existing git SHA tag to roll back / re-apply'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+concurrency:
+  group: deploy-dev
+  cancel-in-progress: false
+
+jobs:
+  build-and-push-ghcr:
+    name: Build & Push Images to GHCR
+    if: ${{ vars.DEV_VPS_HOST != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    outputs:
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve and validate immutable image tag
+        id: meta
+        env:
+          INPUT_IMAGE_TAG: ${{ inputs.image_tag }}
+          DEFAULT_SHA: ${{ github.sha }}
+        run: |
+          TAG="${INPUT_IMAGE_TAG:-$DEFAULT_SHA}"
+          if [[ ! "${TAG}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "Invalid image_tag: must match ^[A-Za-z0-9._-]+$" >&2
+            exit 1
+          fi
+          echo "image_tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push service & migration images
+        env:
+          IMAGE_TAG: ${{ steps.meta.outputs.image_tag }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          OWNER_LOWER="$(echo "${OWNER}" | tr '[:upper:]' '[:lower:]')"
+          for svc in identity-service import-service processing-service; do
+            docker build -f "apps/${svc}/Dockerfile" -t "ghcr.io/${OWNER_LOWER}/${svc}:${IMAGE_TAG}" .
+            docker push "ghcr.io/${OWNER_LOWER}/${svc}:${IMAGE_TAG}"
+          done
+          docker build -f docker/migrate/Dockerfile -t "ghcr.io/${OWNER_LOWER}/migrate:${IMAGE_TAG}" .
+          docker push "ghcr.io/${OWNER_LOWER}/migrate:${IMAGE_TAG}"
+
+  deploy-dev-vps:
+    name: Apply Terraform Dev & Run Migrations
+    needs: build-and-push-ghcr
+    environment: dev
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials for remote Terraform state via OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEV_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.11.4
+          terraform_wrapper: false
+
+      - name: Prepare SSH key for VPS
+        env:
+          DEV_VPS_SSH_KEY: ${{ secrets.DEV_VPS_SSH_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${DEV_VPS_SSH_KEY}" > ~/.ssh/dev_vps_key
+          chmod 600 ~/.ssh/dev_vps_key
+
+      - name: Apply infrastructure and run one-shot migration before service rollout (§10.7)
+        env:
+          TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+          IMAGE_TAG: ${{ needs.build-and-push-ghcr.outputs.image_tag }}
+          OWNER: ${{ github.repository_owner }}
+          TF_VAR_vps_host: ${{ vars.DEV_VPS_HOST }}
+          TF_VAR_vps_user: ${{ vars.DEV_VPS_USER || 'deploy' }}
+          TF_VAR_vps_ssh_port: ${{ vars.DEV_VPS_SSH_PORT || '22' }}
+          TF_VAR_ssh_key_path: /home/runner/.ssh/dev_vps_key
+          TF_VAR_domain: ${{ vars.DEV_DOMAIN }}
+          TF_VAR_behind_host_proxy: ${{ vars.DEV_BEHIND_HOST_PROXY || 'true' }}
+          TF_VAR_edge_host_port: ${{ vars.DEV_EDGE_HOST_PORT || '8480' }}
+          TF_VAR_image_tag: ${{ needs.build-and-push-ghcr.outputs.image_tag }}
+          TF_VAR_postgres_password: ${{ secrets.DEV_POSTGRES_PASSWORD }}
+          TF_VAR_rabbitmq_password: ${{ secrets.DEV_RABBITMQ_PASSWORD }}
+          TF_VAR_s3_access_key: ${{ secrets.DEV_S3_ACCESS_KEY }}
+          TF_VAR_s3_secret_key: ${{ secrets.DEV_S3_SECRET_KEY }}
+          TF_VAR_identity_db_password: ${{ secrets.DEV_IDENTITY_DB_PASSWORD }}
+          TF_VAR_import_db_password: ${{ secrets.DEV_IMPORT_DB_PASSWORD }}
+          TF_VAR_ledger_db_password: ${{ secrets.DEV_LEDGER_DB_PASSWORD }}
+          TF_VAR_internal_api_token: ${{ secrets.DEV_INTERNAL_API_TOKEN }}
+          TF_VAR_jwt_private_key_pem: ${{ secrets.DEV_JWT_PRIVATE_KEY_PEM }}
+        run: |
+          if [[ ! "${IMAGE_TAG}" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "Invalid IMAGE_TAG" >&2
+            exit 1
+          fi
+          OWNER_LOWER="$(echo "${OWNER}" | tr '[:upper:]' '[:lower:]')"
+          if [[ ! "${OWNER_LOWER}" =~ ^[a-z0-9-]+$ ]]; then
+            echo "Invalid repository owner" >&2
+            exit 1
+          fi
+          MIGRATE_IMAGE="ghcr.io/${OWNER_LOWER}/migrate:${IMAGE_TAG}"
+          export TF_VAR_registry="ghcr.io/${OWNER_LOWER}"
+
+          if [[ ! "${TF_VAR_vps_ssh_port}" =~ ^[0-9]{1,5}$ ]]; then
+            echo "Invalid DEV_VPS_SSH_PORT" >&2
+            exit 1
+          fi
+          if [ -z "${TF_STATE_BUCKET}" ]; then
+            echo "TF_STATE_BUCKET repository variable must be set" >&2
+            exit 1
+          fi
+          terraform -chdir=infra/terraform/envs/dev init -input=false \
+            -backend-config="bucket=${TF_STATE_BUCKET}" \
+            -backend-config="region=${AWS_REGION}"
+
+          # Step 1: Ensure network and backing stores are up first
+          terraform -chdir=infra/terraform/envs/dev apply -auto-approve -input=false \
+            -target=module.runtime.docker_network.this \
+            -target=module.runtime.docker_container.postgres \
+            -target=module.runtime.docker_container.rabbitmq \
+            -target=module.runtime.docker_container.seaweedfs
+
+          # Step 2: Run one-shot migration container before rolling out apps (§10.7)
+          # Stream secrets over stdin (--env-file /dev/stdin) so credentials never appear in remote process args.
+          if [[ ! "${MIGRATE_IMAGE}" =~ ^ghcr\.io/[a-z0-9-]+/migrate:[A-Za-z0-9._-]+$ ]]; then
+            echo "Invalid MIGRATE_IMAGE" >&2
+            exit 1
+          fi
+          printf '%s\n' \
+            "POSTGRES_HOST=postgres" \
+            "POSTGRES_PORT=5432" \
+            "POSTGRES_DB=bankrec" \
+            "POSTGRES_USER=postgres" \
+            "POSTGRES_PASSWORD=${TF_VAR_postgres_password}" \
+            "IDENTITY_DB_PASSWORD=${TF_VAR_identity_db_password}" \
+            "IMPORT_DB_PASSWORD=${TF_VAR_import_db_password}" \
+            "LEDGER_DB_PASSWORD=${TF_VAR_ledger_db_password}" \
+          | ssh -o StrictHostKeyChecking=accept-new -p "${TF_VAR_vps_ssh_port}" -i ~/.ssh/dev_vps_key \
+            "${TF_VAR_vps_user}@${TF_VAR_vps_host}" \
+            "docker pull '${MIGRATE_IMAGE}' && docker run --rm --network bankrec-dev --env-file /dev/stdin '${MIGRATE_IMAGE}'"
+
+          # Step 3: Roll out application containers and Caddy TLS edge
+          terraform -chdir=infra/terraform/envs/dev apply -auto-approve -input=false
