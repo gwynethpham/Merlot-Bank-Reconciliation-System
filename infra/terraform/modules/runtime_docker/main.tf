@@ -386,7 +386,7 @@ resource "docker_container" "seaweedfs" {
 
   lifecycle {
     precondition {
-      condition     = !var.enable_internal_tls || (var.internal_tls_cert_dir != null && length(trimspace(var.internal_tls_cert_dir)) > 0)
+      condition     = !var.enable_internal_tls || (var.internal_tls_cert_dir == null ? false : length(trimspace(var.internal_tls_cert_dir)) > 0)
       error_message = "internal_tls_cert_dir must be set when enable_internal_tls is true."
     }
 

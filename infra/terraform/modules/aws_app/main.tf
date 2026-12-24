@@ -2,12 +2,10 @@ locals {
   services                  = toset(["identity-service", "import-service", "processing-service", "migrate"])
   service_connect_namespace = "${var.env_name}.bankrec.internal"
   service_connect_tls_pca_set = (
-    var.service_connect_tls_pca_arn != null &&
-    length(trimspace(var.service_connect_tls_pca_arn)) > 0
+    var.service_connect_tls_pca_arn == null ? false : length(trimspace(var.service_connect_tls_pca_arn)) > 0
   )
   service_connect_tls_role_set = (
-    var.service_connect_tls_role_arn != null &&
-    length(trimspace(var.service_connect_tls_role_arn)) > 0
+    var.service_connect_tls_role_arn == null ? false : length(trimspace(var.service_connect_tls_role_arn)) > 0
   )
   service_connect_tls_enabled = local.service_connect_tls_pca_set
 }

@@ -4,19 +4,23 @@ locals {
   account_id        = data.aws_caller_identity.current.account_id
   state_bucket_name = "${var.state_bucket_prefix}-${local.account_id}"
 
+  # GitHub OIDC `sub` prefix. Repos with the immutable subject enabled emit
+  # `repo:<owner>@<owner_id>/<repo>@<repo_id>` instead of `repo:<owner>/<repo>`.
+  oidc_sub_prefix = coalesce(var.github_oidc_subject_prefix, "repo:${var.github_repository}")
+
   deploy_envs = {
     dev = {
-      sub       = "repo:${var.github_repository}:environment:dev"
+      sub       = "${local.oidc_sub_prefix}:environment:dev"
       state_key = "dev/terraform.tfstate"
       aws_ecs   = false
     }
     staging = {
-      sub       = "repo:${var.github_repository}:environment:staging"
+      sub       = "${local.oidc_sub_prefix}:environment:staging"
       state_key = "staging/terraform.tfstate"
       aws_ecs   = true
     }
     production = {
-      sub       = "repo:${var.github_repository}:environment:production"
+      sub       = "${local.oidc_sub_prefix}:environment:production"
       state_key = "production/terraform.tfstate"
       aws_ecs   = true
     }
@@ -24,13 +28,13 @@ locals {
 
   aws_envs = {
     staging = {
-      plan_sub      = "repo:${var.github_repository}:environment:staging-plan"
-      provision_sub = "repo:${var.github_repository}:environment:staging-provision"
+      plan_sub      = "${local.oidc_sub_prefix}:environment:staging-plan"
+      provision_sub = "${local.oidc_sub_prefix}:environment:staging-provision"
       state_key     = "staging/terraform.tfstate"
     }
     production = {
-      plan_sub      = "repo:${var.github_repository}:environment:production-plan"
-      provision_sub = "repo:${var.github_repository}:environment:production-provision"
+      plan_sub      = "${local.oidc_sub_prefix}:environment:production-plan"
+      provision_sub = "${local.oidc_sub_prefix}:environment:production-provision"
       state_key     = "production/terraform.tfstate"
     }
   }
