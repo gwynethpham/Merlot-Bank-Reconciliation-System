@@ -34,7 +34,7 @@ jobs:
       image_tag: ${{ steps.meta.outputs.image_tag }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Resolve and validate release image tag
         id: meta
@@ -97,7 +97,7 @@ jobs:
       image_tag: ${{ needs.provision-staging.outputs.image_tag }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configure AWS credentials (staging rollout OIDC role)
         uses: aws-actions/configure-aws-credentials@v4
@@ -202,7 +202,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configure AWS credentials (production provisioning OIDC role)
         uses: aws-actions/configure-aws-credentials@v4
@@ -252,7 +252,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Configure AWS credentials (production rollout OIDC role)
         uses: aws-actions/configure-aws-credentials@v4
