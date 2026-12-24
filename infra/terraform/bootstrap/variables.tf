@@ -14,6 +14,17 @@ variable "github_repository" {
   }
 }
 
+variable "github_oidc_subject_prefix" {
+  description = "Override for the GitHub OIDC `sub` claim prefix. Leave null for the classic 'repo:<owner>/<repo>'. Set to the repo's sub_claim_prefix (gh api repos/<owner>/<repo>/actions/oidc/customization/sub) when the immutable subject is enabled, e.g. 'repo:<owner>@<owner_id>/<repo>@<repo_id>'."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.github_oidc_subject_prefix == null || can(regex("^repo:[A-Za-z0-9_.-]+(@[0-9]+)?/[A-Za-z0-9_.-]+(@[0-9]+)?$", var.github_oidc_subject_prefix))
+    error_message = "github_oidc_subject_prefix must look like 'repo:<owner>/<repo>' or 'repo:<owner>@<id>/<repo>@<id>'."
+  }
+}
+
 variable "state_bucket_prefix" {
   description = "Prefix for the global Terraform state S3 bucket (account ID is appended)."
   type        = string
