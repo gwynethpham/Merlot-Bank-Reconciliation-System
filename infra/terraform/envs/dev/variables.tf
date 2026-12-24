@@ -47,6 +47,19 @@ variable "registry" {
   type        = string
 }
 
+variable "registry_username" {
+  description = "Registry login user for pulling private images (CI: github.actor). Null skips registry auth."
+  type        = string
+  default     = null
+}
+
+variable "registry_password" {
+  description = "Registry token for pulling private images (CI: the job's short-lived GITHUB_TOKEN). Null skips registry auth."
+  type        = string
+  default     = null
+  sensitive   = true
+}
+
 variable "image_tag" {
   description = "Immutable git SHA image tag published to GHCR by CI."
   type        = string

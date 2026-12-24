@@ -72,6 +72,10 @@ jobs:
     environment: dev
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -110,6 +114,9 @@ jobs:
           TF_VAR_behind_host_proxy: ${{ vars.DEV_BEHIND_HOST_PROXY || 'true' }}
           TF_VAR_edge_host_port: ${{ vars.DEV_EDGE_HOST_PORT || '8480' }}
           TF_VAR_image_tag: ${{ needs.build-and-push-ghcr.outputs.image_tag }}
+          # Private GHCR pulls: short-lived job token, used by the docker provider's registry_auth.
+          TF_VAR_registry_username: ${{ github.actor }}
+          TF_VAR_registry_password: ${{ secrets.GITHUB_TOKEN }}
           TF_VAR_postgres_password: ${{ secrets.DEV_POSTGRES_PASSWORD }}
           TF_VAR_rabbitmq_password: ${{ secrets.DEV_RABBITMQ_PASSWORD }}
           TF_VAR_s3_access_key: ${{ secrets.DEV_S3_ACCESS_KEY }}
@@ -157,6 +164,16 @@ jobs:
             echo "Invalid MIGRATE_IMAGE" >&2
             exit 1
           fi
+          # Log the VPS daemon in to GHCR for the migrate pull (token over stdin, removed on exit).
+          if [[ ! "${TF_VAR_registry_username}" =~ ^[A-Za-z0-9-]+(\[bot\])?$ ]]; then
+            echo "Invalid registry username" >&2
+            exit 1
+          fi
+          SSH_CMD=(ssh -o StrictHostKeyChecking=accept-new -p "${TF_VAR_vps_ssh_port}" -i ~/.ssh/dev_vps_key "${TF_VAR_vps_user}@${TF_VAR_vps_host}")
+          trap '"${SSH_CMD[@]}" "docker logout ghcr.io" >/dev/null 2>&1 || true' EXIT
+          printf '%s' "${TF_VAR_registry_password}" \
+            | "${SSH_CMD[@]}" "docker login ghcr.io --username '${TF_VAR_registry_username}' --password-stdin"
+
           printf '%s\n' \
             "POSTGRES_HOST=postgres" \
             "POSTGRES_PORT=5432" \
