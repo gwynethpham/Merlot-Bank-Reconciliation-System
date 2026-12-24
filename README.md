@@ -20,6 +20,7 @@ High-volume bank transaction ingestion platform built for Bank ABC's back office
 8. [1,000,000-Row Benchmark Results](#8-1000000-row-benchmark-results)
 9. [Solution Diagrams](#9-solution-diagrams)
 10. [Testing](#10-testing)
+11. [Operations, Terraform & T3 Architecture Notes](#11-operations-terraform--t3-architecture-notes)
 
 ---
 
@@ -59,17 +60,26 @@ The system separates responsibilities across three NestJS 12 services communicat
 │   └── common/                # EnvConfigModule (Zod), Pino LoggingModule, HealthModule, JwtAuthGuard, AmqpMessageBusAdapter, OutboxRelay
 ├── docker/
 │   ├── migrate/               # One-shot migration container Dockerfile
-│   └── rabbitmq/              # RabbitMQ 4.2 consumer_timeout configuration
+│   ├── rabbitmq/              # RabbitMQ 4.2 consumer_timeout configuration
+│   └── seaweedfs/             # SeaweedFS entrypoint with least-privilege S3 identities
 ├── docs/
 │   ├── instruction.md         # Architecture & delivery specification
-│   └── diagrams/              # Mermaid sources (.md) and exported PNGs (.png)
+│   ├── diagrams/              # Mermaid sources (.md) and exported PNGs (.png)
+│   └── *.md                   # Dev VPS deployment guide, presigned multipart upload design
+├── infra/
+│   ├── terraform/             # bootstrap, envs/{local,dev,staging,production}, reusable AWS/Docker modules
+│   └── nginx/                 # Example reverse-proxy config for the dev VPS
+├── history/                   # Per-feature specs, plans, build logs and review reports (YYYYMMDD-<phase>/)
+├── .github/
+│   ├── workflows/             # CI (build, lint, test), Terraform plan, dev VPS and AWS deploy pipelines
+│   └── dependabot.yml         # Grouped dependency update policy
 ├── scripts/
 │   ├── migrate.ts             # Advisory-locked SQL migration runner + schema/role isolation grants
 │   ├── seed-identity.ts       # Standalone idempotent demo OAuth2 client seeder
 │   ├── generate-sample.ts     # Streaming 1M+ row CSV/XLSX sample generator for benchmarks
 │   ├── demo.sh                # Full end-to-end cURL demo script
-│   └── fixtures/              # Small sample CSV fixture for demo.sh
-├── tests/                     # Phase-level integration & Testcontainers suites
+│   └── fixtures/              # demo-transactions.csv for demo.sh, plus five ~1M-row CSV/XLSX benchmark files (clean, mixed errors, multi-sheet)
+├── tests/                     # Phase-level tests (p1–p7): integration, Testcontainers and config suites
 ├── docker-compose.yml         # Full one-command local stack (backing services + migrate + 3 apps)
 ├── Makefile                   # Developer shortcuts
 └── package.json               # pnpm monorepo workspace root
@@ -146,23 +156,68 @@ Prerequisites: Node.js `>= 24`, `pnpm`, Docker (for PostgreSQL, RabbitMQ, Seawee
 
 All `/v1/*` endpoints require `Authorization: Bearer <access_token>`. Error responses use RFC 9457 `application/problem+json`.
 
+The commands below form one copy-paste session. Run them in order in the same shell from the repository root; each step stores the ids the next step needs. They need `curl`, `jq` and `uuidgen`. `./scripts/demo.sh` runs steps 4.1–4.8 non-interactively.
+
+### 4.0 Session Setup
+
+```bash
+IDENTITY_URL=http://127.0.0.1:3001
+IMPORT_URL=http://127.0.0.1:3002
+
+# The checksum duplicate check is global, so give this session its own copy of the
+# sample file. Re-running the steps then always starts from a fresh import.
+SAMPLE_CSV="$(mktemp -d)/demo-transactions.csv"
+sed "2s/Payroll deposit batch A/Payroll deposit batch $(date +%s)/" \
+  scripts/fixtures/demo-transactions.csv > "${SAMPLE_CSV}"
+```
+
 ### 4.1 Issue Access Token (`POST /oauth/token`)
 
 ```bash
-TOKEN=$(curl -fsS -X POST http://127.0.0.1:3001/oauth/token \
+TOKEN=$(curl -fsS -X POST "${IDENTITY_URL}/oauth/token" \
   -H "Content-Type: application/x-www-form-urlencoded" \
   -d "grant_type=client_credentials&client_id=demo-client&client_secret=demo-secret-change-me&scope=imports:write%20imports:read" \
   | jq -r '.access_token')
+echo "${TOKEN}"
 ```
 
-> Also accepts HTTP Basic Auth (`Authorization: Basic base64(client_id:client_secret)`) or JSON body. Public keys are served at `GET http://127.0.0.1:3001/.well-known/jwks.json`.
+Response (`200 OK`): `{ "access_token": "<jwt>", "token_type": "Bearer", "expires_in": 900, "scope": "imports:write imports:read" }`. The token expires after 15 minutes; re-run this step to refresh `TOKEN`.
 
-### 4.2 Upload a File (`POST /v1/imports`)
+The same grant also accepts HTTP Basic client authentication:
 
 ```bash
-curl -i -X POST http://127.0.0.1:3002/v1/imports \
+curl -fsS -X POST "${IDENTITY_URL}/oauth/token" \
+  -u "demo-client:demo-secret-change-me" \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  -d "grant_type=client_credentials&scope=imports:write%20imports:read" | jq .
+```
+
+Fetch the public signing keys (JWKS) that the import-service uses to verify tokens:
+
+```bash
+curl -fsS "${IDENTITY_URL}/.well-known/jwks.json" | jq .
+```
+
+Requests without a valid token are rejected with `401 Unauthorized`:
+
+```bash
+curl -i -X POST "${IMPORT_URL}/v1/imports" \
+  -F "file=@${SAMPLE_CSV};type=text/csv"
+```
+
+### 4.2 Upload a File with `Idempotency-Key` (`POST /v1/imports`)
+
+```bash
+IDEM_KEY=$(uuidgen | tr '[:upper:]' '[:lower:]')
+
+curl -sS -X POST "${IMPORT_URL}/v1/imports" \
   -H "Authorization: Bearer ${TOKEN}" \
-  -F "file=@scripts/fixtures/demo-transactions.csv;type=text/csv"
+  -H "Idempotency-Key: ${IDEM_KEY}" \
+  -F "file=@${SAMPLE_CSV};type=text/csv" \
+  -D /dev/stderr | tee /tmp/bankrec-upload.json | jq .
+
+JOB_ID=$(jq -r '.jobId' /tmp/bankrec-upload.json)
+echo "JOB_ID=${JOB_ID}"
 ```
 
 Response (`202 Accepted`):
@@ -186,34 +241,67 @@ Response (`202 Accepted`):
 }
 ```
 
-### 4.3 Upload with `Idempotency-Key` & Replay (`POST /v1/imports`)
+`Idempotency-Key` is optional. Without it the request is the same apart from the header.
+
+### 4.3 Safe Retry with the Same `Idempotency-Key` (`POST /v1/imports`)
 
 ```bash
-IDEM_KEY=$(uuidgen | tr '[:upper:]' '[:lower:]')
-
-# First call -> 202 Accepted
-curl -i -X POST http://127.0.0.1:3002/v1/imports \
+curl -i -X POST "${IMPORT_URL}/v1/imports" \
   -H "Authorization: Bearer ${TOKEN}" \
   -H "Idempotency-Key: ${IDEM_KEY}" \
-  -F "file=@scripts/fixtures/demo-transactions.csv;type=text/csv"
-
-# Safe retry with same key + identical file -> 200 OK + Idempotent-Replayed: true
-curl -i -X POST http://127.0.0.1:3002/v1/imports \
-  -H "Authorization: Bearer ${TOKEN}" \
-  -H "Idempotency-Key: ${IDEM_KEY}" \
-  -F "file=@scripts/fixtures/demo-transactions.csv;type=text/csv"
+  -F "file=@${SAMPLE_CSV};type=text/csv"
 ```
 
-> Reusing the same `Idempotency-Key` with a **different** file returns `422 Unprocessable Entity`; calling while the original upload is still streaming returns `409 Conflict`.
+Returns `200 OK` with header `Idempotent-Replayed: true` and the same `jobId` as step 4.2; no new job is created. Reusing the same `Idempotency-Key` with a **different** file returns `422 Unprocessable Entity`; calling while the original upload is still streaming returns `409 Conflict`.
 
-### 4.4 Duplicate Warning & Confirm (`201` → `POST /v1/imports/{id}/confirm`)
-
-Uploading an identical file without reusing the previous `Idempotency-Key` returns `201 Created`:
+### 4.4 Poll Job Status & Counters (`GET /v1/imports/{id}`)
 
 ```bash
-curl -i -X POST http://127.0.0.1:3002/v1/imports \
+curl -sS "${IMPORT_URL}/v1/imports/${JOB_ID}" \
+  -H "Authorization: Bearer ${TOKEN}" | jq .
+```
+
+Repeat until `status` is `COMPLETED`, `COMPLETED_WITH_ERRORS` or `FAILED`. The sample file finishes within seconds as `COMPLETED_WITH_ERRORS` with `"validRows": 7, "invalidRows": 3`.
+
+### 4.5 Fetch Paged JSON Error Rows (`GET /v1/imports/{id}/errors`)
+
+```bash
+curl -sS "${IMPORT_URL}/v1/imports/${JOB_ID}/errors?limit=2" \
+  -H "Authorization: Bearer ${TOKEN}" | tee /tmp/bankrec-errors.json | jq .
+
+# Next page, using the nextCursor returned above (null on the last page):
+NEXT_CURSOR=$(jq -r '.nextCursor' /tmp/bankrec-errors.json)
+curl -sS -G "${IMPORT_URL}/v1/imports/${JOB_ID}/errors" \
+  --data-urlencode "limit=2" \
+  --data-urlencode "cursor=${NEXT_CURSOR}" \
+  -H "Authorization: Bearer ${TOKEN}" | jq .
+```
+
+The response is `{ "jobId", "fileName", "items": [...], "limit", "nextCursor" }`.
+
+### 4.6 Download Streamed CSV Error Report (`GET /v1/imports/{id}/errors?format=csv`)
+
+```bash
+curl -fsS "${IMPORT_URL}/v1/imports/${JOB_ID}/errors?format=csv" \
   -H "Authorization: Bearer ${TOKEN}" \
-  -F "file=@scripts/fixtures/demo-transactions.csv;type=text/csv"
+  -o "errors-${JOB_ID}.csv"
+cat "errors-${JOB_ID}.csv"
+```
+
+The CSV columns are `date,content,amount,type,error_codes,error_message`. It guards
+spreadsheet-sensitive prefixes in `date`, `content`, `type` and non-literal `amount` text.
+A VND amount literal keeps its original sign and grouping.
+
+### 4.7 Duplicate Warning & Confirm (`201` → `POST /v1/imports/{id}/confirm`)
+
+Uploading the same file again without the earlier `Idempotency-Key` returns `201 Created`:
+
+```bash
+DUP_JOB_ID=$(curl -sS -X POST "${IMPORT_URL}/v1/imports" \
+  -H "Authorization: Bearer ${TOKEN}" \
+  -F "file=@${SAMPLE_CSV};type=text/csv" \
+  | tee /dev/stderr | jq -r '.jobId')
+echo "DUP_JOB_ID=${DUP_JOB_ID}"
 ```
 
 ```json
@@ -237,57 +325,46 @@ earlier job uploaded by another client returns `404`.
 Confirm to run it as a brand-new import (`202 Accepted`; idempotent if repeated):
 
 ```bash
-curl -i -X POST "http://127.0.0.1:3002/v1/imports/${DUP_JOB_ID}/confirm" \
+curl -i -X POST "${IMPORT_URL}/v1/imports/${DUP_JOB_ID}/confirm" \
   -H "Authorization: Bearer ${TOKEN}"
 ```
 
-### 4.5 Cancel an Awaiting Duplicate (`POST /v1/imports/{id}/cancel`)
+### 4.8 Cancel an Awaiting Duplicate (`POST /v1/imports/{id}/cancel`)
+
+Upload the same file once more to get a new `AWAITING_CONFIRMATION` job, then cancel it:
 
 ```bash
-curl -i -X POST "http://127.0.0.1:3002/v1/imports/${DUP_JOB_ID}/cancel" \
+CANCEL_JOB_ID=$(curl -sS -X POST "${IMPORT_URL}/v1/imports" \
+  -H "Authorization: Bearer ${TOKEN}" \
+  -F "file=@${SAMPLE_CSV};type=text/csv" | jq -r '.jobId')
+
+curl -i -X POST "${IMPORT_URL}/v1/imports/${CANCEL_JOB_ID}/cancel" \
   -H "Authorization: Bearer ${TOKEN}"
 ```
 
 Returns `200 OK` with `"status": "CANCELLED"` (idempotent if repeated; returns `409 Conflict` if already queued/processing/terminal).
 
-### 4.6 Poll Job Status & Counters (`GET /v1/imports/{id}`)
-
-```bash
-curl -sS "http://127.0.0.1:3002/v1/imports/${JOB_ID}" \
-  -H "Authorization: Bearer ${TOKEN}" | jq .
-```
-
-### 4.7 Fetch Paged JSON Error Rows (`GET /v1/imports/{id}/errors`)
-
-```bash
-curl -sS "http://127.0.0.1:3002/v1/imports/${JOB_ID}/errors?limit=100" \
-  -H "Authorization: Bearer ${TOKEN}" | jq .
-
-# Subsequent page using nextCursor returned by previous response:
-curl -sS "http://127.0.0.1:3002/v1/imports/${JOB_ID}/errors?limit=100&cursor=${NEXT_CURSOR}" \
-  -H "Authorization: Bearer ${TOKEN}" | jq .
-```
-
-### 4.8 Download Streamed CSV Error Report (`GET /v1/imports/{id}/errors?format=csv`)
-
-```bash
-curl -fsS "http://127.0.0.1:3002/v1/imports/${JOB_ID}/errors?format=csv" \
-  -H "Authorization: Bearer ${TOKEN}" \
-  -o "errors-${JOB_ID}.csv"
-```
-
-The CSV columns are `date,content,amount,type,error_codes,error_message`. It guards
-spreadsheet-sensitive prefixes in `date`, `content`, `type` and non-literal `amount` text.
-A VND amount literal keeps its original sign and grouping.
-
 ### 4.9 Retry a Failed Job (`POST /v1/imports/{id}/retry`)
 
+A file without the required header fails as a whole, which gives a `FAILED` job to retry:
+
 ```bash
-curl -i -X POST "http://127.0.0.1:3002/v1/imports/${FAILED_JOB_ID}/retry" \
+BAD_CSV="$(mktemp -d)/bad-header.csv"
+printf 'when,what,how_much,kind\n21/03/2020 10:20:11,Header test %s,+100.000,Deposit\n' "$(date +%s)" > "${BAD_CSV}"
+
+FAILED_JOB_ID=$(curl -sS -X POST "${IMPORT_URL}/v1/imports" \
+  -H "Authorization: Bearer ${TOKEN}" \
+  -F "file=@${BAD_CSV};type=text/csv" | jq -r '.jobId')
+sleep 3
+curl -sS "${IMPORT_URL}/v1/imports/${FAILED_JOB_ID}" \
+  -H "Authorization: Bearer ${TOKEN}" | jq '{status, failureReason, attempt}'
+# -> { "status": "FAILED", "failureReason": "INVALID_HEADER", "attempt": 1 }
+
+curl -i -X POST "${IMPORT_URL}/v1/imports/${FAILED_JOB_ID}/retry" \
   -H "Authorization: Bearer ${TOKEN}"
 ```
 
-Transitions `FAILED → QUEUED`, increments `attempt`, emits a new deterministic `uuidv5` command into `import.outbox`, and resumes processing from the last committed `(last_sheet_no, last_row_no)` checkpoint.
+Returns `202 Accepted`. Retry transitions `FAILED → QUEUED`, increments `attempt`, emits a new deterministic `uuidv5` command into `import.outbox`, and resumes processing from the last committed `(last_sheet_no, last_row_no)` checkpoint. This example fails again with `INVALID_HEADER` because the file itself is invalid; retry is meant for transient failures such as `DELIVERY_LIMIT_EXCEEDED`.
 
 ---
 
