@@ -4,6 +4,13 @@ locals {
   account_id        = data.aws_caller_identity.current.account_id
   state_bucket_name = "${var.state_bucket_prefix}-${local.account_id}"
 
+  # AWS services in modules/aws_stack that create their service-linked role on first use.
+  stack_service_linked_role_services = [
+    "vpcorigin.cloudfront.amazonaws.com",
+    "mq.amazonaws.com",
+    "ecs.application-autoscaling.amazonaws.com",
+  ]
+
   # GitHub OIDC `sub` prefix. Repos with the immutable subject enabled emit
   # `repo:<owner>@<owner_id>/<repo>@<repo_id>` instead of `repo:<owner>/<repo>`.
   oidc_sub_prefix = coalesce(var.github_oidc_subject_prefix, "repo:${var.github_repository}")
@@ -478,6 +485,8 @@ data "aws_iam_policy_document" "provision_aws_stack" {
       "s3:GetLifecycleConfiguration",
       "s3:GetReplicationConfiguration",
       "s3:ListBucket",
+      "s3:ListBucketVersions",
+      "s3:ListTagsForResource",
       "s3:PutBucketOwnershipControls",
       "s3:PutBucketPolicy",
       "s3:PutBucketPublicAccessBlock",
@@ -485,9 +494,25 @@ data "aws_iam_policy_document" "provision_aws_stack" {
       "s3:PutBucketVersioning",
       "s3:PutEncryptionConfiguration",
       "s3:PutLifecycleConfiguration",
+      # CreateBucket with tags and tag refresh go through the ABAC tagging APIs in newer providers.
+      "s3:TagResource",
+      "s3:UntagResource",
     ]
     resources = [
       "arn:aws:s3:::${each.key}-bankrec-*",
+    ]
+  }
+
+  # force_destroy empties non-production buckets on `terraform destroy`.
+  statement {
+    sid    = "EmptyEnvBankRecS3BucketsOnDestroy"
+    effect = "Allow"
+    actions = [
+      "s3:DeleteObject",
+      "s3:DeleteObjectVersion",
+    ]
+    resources = [
+      "arn:aws:s3:::${each.key}-bankrec-*/*",
     ]
   }
 
@@ -516,17 +541,21 @@ data "aws_iam_policy_document" "provision_aws_stack" {
     ]
   }
 
-  # CloudFront creates the AWSServiceRoleForCloudFrontVPCOrigin service-linked role on first VPC origin.
+  # Services that create their service-linked role on first use:
+  # CloudFront VPC origins, Amazon MQ brokers and ECS service auto scaling.
   statement {
-    sid       = "CreateCloudFrontVpcOriginServiceLinkedRole"
-    effect    = "Allow"
-    actions   = ["iam:CreateServiceLinkedRole"]
-    resources = ["arn:aws:iam::${local.account_id}:role/aws-service-role/vpcorigin.cloudfront.amazonaws.com/*"]
+    sid     = "CreateStackServiceLinkedRoles"
+    effect  = "Allow"
+    actions = ["iam:CreateServiceLinkedRole"]
+    resources = [
+      for svc in local.stack_service_linked_role_services :
+      "arn:aws:iam::${local.account_id}:role/aws-service-role/${svc}/*"
+    ]
 
     condition {
       test     = "StringEquals"
       variable = "iam:AWSServiceName"
-      values   = ["vpcorigin.cloudfront.amazonaws.com"]
+      values   = local.stack_service_linked_role_services
     }
   }
 }

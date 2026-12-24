@@ -61,6 +61,18 @@ variable "db_instance_class" {
   type        = string
 }
 
+variable "db_storage_gb" {
+  description = "Initial RDS gp3 allocated storage in GiB."
+  type        = number
+  default     = 50
+}
+
+variable "db_max_storage_gb" {
+  description = "RDS storage autoscaling ceiling in GiB; 0 disables storage autoscaling."
+  type        = number
+  default     = 500
+}
+
 variable "db_multi_az" {
   description = "Enable RDS Multi-AZ."
   type        = bool

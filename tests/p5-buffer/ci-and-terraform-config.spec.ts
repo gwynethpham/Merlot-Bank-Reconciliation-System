@@ -91,10 +91,10 @@ describe('P5-02..P5-04 CI, Dependabot & Terraform Configuration Contracts', () =
     }
 
     // §10.5 staging table
-    expect(staging).toContain('nat_gateway_mode    = "single"');
-    expect(staging).toContain('db_instance_class   = "db.t4g.medium"');
+    expect(staging).toContain('nat_gateway_mode = "single"');
+    expect(staging).toContain('db_instance_class   = "db.t4g.micro"');
     expect(staging).toContain('db_multi_az         = false');
-    expect(staging).toContain('db_backup_days      = 7');
+    expect(staging).toContain('db_backup_days      = 1');
     expect(staging).toContain('deletion_protection = false');
     expect(staging).toContain('mq_deployment_mode  = "SINGLE_INSTANCE"');
     expect(staging).toContain('mq_instance_type    = "mq.m7g.medium"');

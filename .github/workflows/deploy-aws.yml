@@ -16,7 +16,8 @@ permissions:
   id-token: write
 
 concurrency:
-  group: deploy-aws-${{ github.ref }}
+  # One queue for every trigger (tag, dispatch): they share the staging and production state.
+  group: deploy-aws
   cancel-in-progress: false
 
 jobs:

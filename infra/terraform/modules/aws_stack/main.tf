@@ -18,6 +18,8 @@ module "data" {
   mq_security_group_id = module.network.security_group_ids.mq
   db_instance_class    = var.db_instance_class
   db_multi_az          = var.db_multi_az
+  db_storage_gb        = var.db_storage_gb
+  db_max_storage_gb    = var.db_max_storage_gb
   db_backup_days       = var.db_backup_days
   deletion_protection  = var.deletion_protection
   mq_deployment_mode   = var.mq_deployment_mode

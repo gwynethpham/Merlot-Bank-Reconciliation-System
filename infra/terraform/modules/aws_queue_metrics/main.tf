@@ -185,7 +185,8 @@ data "aws_iam_policy_document" "scheduler_assume" {
     condition {
       test     = "ArnLike"
       variable = "aws:SourceArn"
-      values   = ["arn:aws:scheduler:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:schedule/*"]
+      # Scheduler presents the schedule *group* ARN as aws:SourceArn, not the schedule ARN.
+      values = ["arn:aws:scheduler:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:schedule-group/default"]
     }
   }
 }

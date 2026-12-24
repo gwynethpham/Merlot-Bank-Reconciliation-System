@@ -57,10 +57,14 @@ module "stack" {
   custom_domain_certificate_arn = var.custom_domain_certificate_arn
 
   # Staging parameters per docs/instruction.md §10.5
-  nat_gateway_mode    = "single"
-  db_instance_class   = "db.t4g.medium"
+  nat_gateway_mode = "single"
+  # Sized for the AWS Free Plan account (db.t3/t4g.micro, short backup retention, 20 GiB);
+  # §10.5 sizing is db.t4g.medium / 50 GiB / 7-day backups once the account is on a paid plan.
+  db_instance_class   = "db.t4g.micro"
+  db_storage_gb       = 20
+  db_max_storage_gb   = 0
   db_multi_az         = false
-  db_backup_days      = 7
+  db_backup_days      = 1
   deletion_protection = false
   mq_deployment_mode  = "SINGLE_INSTANCE"
   mq_instance_type    = "mq.m7g.medium"

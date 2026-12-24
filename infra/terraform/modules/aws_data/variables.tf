@@ -41,7 +41,7 @@ variable "db_storage_gb" {
 }
 
 variable "db_max_storage_gb" {
-  description = "Maximum RDS autoscaling storage ceiling in GiB."
+  description = "Maximum RDS autoscaling storage ceiling in GiB; 0 disables storage autoscaling."
   type        = number
   default     = 500
 }
