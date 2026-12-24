@@ -18,6 +18,9 @@ resource "aws_ecr_repository" "services" {
   for_each             = local.services
   name                 = "${var.env_name}/bankrec/${each.key}"
   image_tag_mutability = "IMMUTABLE"
+  # Non-production repos are deleted together with their pushed images so one
+  # `terraform destroy` tears the environment down; production keeps the safety net.
+  force_delete = var.env_name != "production"
 
   image_scanning_configuration {
     scan_on_push = true

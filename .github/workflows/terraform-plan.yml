@@ -173,6 +173,7 @@ jobs:
           TARGET_ENV: ${{ inputs.environment }}
           TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
           AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+          TF_VAR_region: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
           TF_VAR_image_tag: ${{ steps.cfg.outputs.image_tag }}
           TF_VAR_custom_domain: ${{ steps.cfg.outputs.custom_domain }}
           TF_VAR_custom_domain_certificate_arn: ${{ steps.cfg.outputs.cf_cert_arn }}

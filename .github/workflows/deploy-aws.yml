@@ -65,6 +65,7 @@ jobs:
         env:
           TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
           AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+          TF_VAR_region: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
           TF_VAR_image_tag: ${{ steps.meta.outputs.image_tag }}
           # Public edge = CloudFront default *.cloudfront.net domain; custom domain is optional.
           TF_VAR_custom_domain: ${{ vars.STAGING_CUSTOM_DOMAIN }}
@@ -220,6 +221,7 @@ jobs:
         env:
           TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
           AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+          TF_VAR_region: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
           TF_VAR_image_tag: ${{ needs.deploy-staging.outputs.image_tag }}
           # Public edge = CloudFront default *.cloudfront.net domain; custom domain is optional.
           TF_VAR_custom_domain: ${{ vars.PRODUCTION_CUSTOM_DOMAIN }}

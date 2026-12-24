@@ -150,9 +150,11 @@ resource "aws_mq_broker" "this" {
 # --- Secrets Manager (§10.5) -------------------------------------------------
 
 resource "aws_secretsmanager_secret" "mq" {
-  name        = "${var.env_name}/bankrec/mq"
-  description = "Amazon MQ RabbitMQ credentials for ${var.env_name} bankrec"
-  kms_key_id  = aws_kms_key.data.arn
+  # 0 = delete immediately so a recreated environment can reuse the fixed secret name.
+  recovery_window_in_days = var.deletion_protection ? 30 : 0
+  name                    = "${var.env_name}/bankrec/mq"
+  description             = "Amazon MQ RabbitMQ credentials for ${var.env_name} bankrec"
+  kms_key_id              = aws_kms_key.data.arn
 }
 
 resource "aws_secretsmanager_secret_version" "mq" {
@@ -170,9 +172,11 @@ resource "random_password" "internal_api_token" {
 }
 
 resource "aws_secretsmanager_secret" "internal_api_token" {
-  name        = "${var.env_name}/bankrec/internal-api-token"
-  description = "Shared X-Internal-Token between import-service and processing-service"
-  kms_key_id  = aws_kms_key.data.arn
+  # 0 = delete immediately so a recreated environment can reuse the fixed secret name.
+  recovery_window_in_days = var.deletion_protection ? 30 : 0
+  name                    = "${var.env_name}/bankrec/internal-api-token"
+  description             = "Shared X-Internal-Token between import-service and processing-service"
+  kms_key_id              = aws_kms_key.data.arn
 }
 
 resource "aws_secretsmanager_secret_version" "internal_api_token" {
@@ -182,9 +186,11 @@ resource "aws_secretsmanager_secret_version" "internal_api_token" {
 
 # Secret container for RS256 JWT private key (populated out-of-band; never stored in Terraform code).
 resource "aws_secretsmanager_secret" "jwt_signing_key" {
-  name        = "${var.env_name}/bankrec/jwt-signing-key"
-  description = "RS256 PKCS#8 private key PEM for identity-service JWT signing (populated out-of-band)"
-  kms_key_id  = aws_kms_key.data.arn
+  # 0 = delete immediately so a recreated environment can reuse the fixed secret name.
+  recovery_window_in_days = var.deletion_protection ? 30 : 0
+  name                    = "${var.env_name}/bankrec/jwt-signing-key"
+  description             = "RS256 PKCS#8 private key PEM for identity-service JWT signing (populated out-of-band)"
+  kms_key_id              = aws_kms_key.data.arn
 }
 
 # Per-schema least-privilege DB role credentials (created/synced by migration job, §10.5).
@@ -195,10 +201,12 @@ resource "random_password" "db_roles" {
 }
 
 resource "aws_secretsmanager_secret" "db_roles" {
-  for_each    = toset(["identity", "import", "ledger"])
-  name        = "${var.env_name}/bankrec/db/${each.key}"
-  description = "Least-privilege PostgreSQL role password for ${each.key}_svc"
-  kms_key_id  = aws_kms_key.data.arn
+  for_each = toset(["identity", "import", "ledger"])
+  # 0 = delete immediately so a recreated environment can reuse the fixed secret name.
+  recovery_window_in_days = var.deletion_protection ? 30 : 0
+  name                    = "${var.env_name}/bankrec/db/${each.key}"
+  description             = "Least-privilege PostgreSQL role password for ${each.key}_svc"
+  kms_key_id              = aws_kms_key.data.arn
 }
 
 resource "aws_secretsmanager_secret_version" "db_roles" {
@@ -211,6 +219,8 @@ resource "aws_secretsmanager_secret_version" "db_roles" {
 
 resource "aws_s3_bucket" "imports" {
   bucket = "${var.env_name}-bankrec-imports-${data.aws_caller_identity.current.account_id}"
+  # Deletion-protected environments refuse to drop a non-empty bucket; others empty it on destroy.
+  force_destroy = !var.deletion_protection
 }
 
 resource "aws_s3_bucket_public_access_block" "imports" {
