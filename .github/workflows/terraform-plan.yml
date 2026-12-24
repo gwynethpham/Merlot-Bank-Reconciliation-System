@@ -157,7 +157,7 @@ jobs:
           echo "image_tag=${TAG}" >> "$GITHUB_OUTPUT"
 
       - name: Configure AWS credentials via environment-scoped OIDC
-        uses: aws-actions/configure-aws-credentials@v4
+        uses: aws-actions/configure-aws-credentials@v6
         with:
           role-to-assume: ${{ steps.cfg.outputs.role_arn }}
           aws-region: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
