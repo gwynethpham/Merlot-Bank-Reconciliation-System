@@ -204,6 +204,23 @@ variable "domain" {
   default     = ""
 }
 
+variable "tls_behind_host_proxy" {
+  description = "When true (shared VPS whose host nginx already owns 80/443), Caddy serves plain HTTP on bind_ip:edge_host_port and the host proxy terminates public TLS. When false, Caddy publishes 80/443 and manages TLS itself."
+  type        = bool
+  default     = false
+}
+
+variable "edge_host_port" {
+  description = "Loopback host port Caddy publishes when tls_behind_host_proxy is true. Must not collide with other services on the host."
+  type        = number
+  default     = 8480
+
+  validation {
+    condition     = var.edge_host_port >= 1024 && var.edge_host_port <= 65535
+    error_message = "edge_host_port must be an unprivileged port between 1024 and 65535."
+  }
+}
+
 variable "caddy_image" {
   description = "Caddy reverse proxy image used when enable_tls is true."
   type        = string

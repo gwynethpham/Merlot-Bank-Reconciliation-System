@@ -54,12 +54,17 @@ describe('Phase 6 — Could-have (T3) Infrastructure, CI/CD, Metrics Wiring & De
     expect(devMain).toContain('key          = "dev/terraform.tfstate"');
     expect(devMain).toContain('encrypt      = true');
     expect(devMain).toContain('use_lockfile = true');
-    expect(devMain).toContain('host     = "ssh://${var.vps_user}@${var.vps_host}:22"');
+    expect(devMain).toContain(
+      'host     = "ssh://${var.vps_user}@${var.vps_host}:${var.vps_ssh_port}"',
+    );
     expect(devMain).toContain('source = "../../modules/runtime_docker"');
     expect(devMain).toContain('run_apps_in_containers = true');
     expect(devMain).toContain('bind_ip                = "127.0.0.1"');
     expect(devMain).toContain('enable_tls             = true');
     expect(devMain).toContain('domain                 = var.domain');
+    // Shared VPS: host nginx owns 80/443, Caddy binds loopback only (§10.4)
+    expect(devMain).toContain('tls_behind_host_proxy  = var.behind_host_proxy');
+    expect(devVars).toContain('variable "edge_host_port"');
     expect(devVars).toContain('sensitive   = true');
     expect(devExample).toContain('vps_host');
 

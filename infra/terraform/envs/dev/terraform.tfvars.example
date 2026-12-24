@@ -3,10 +3,15 @@
 
 vps_host     = "203.0.113.10"
 vps_user     = "deploy"
+vps_ssh_port = 2222
 ssh_key_path = "~/.ssh/bankrec_dev_ed25519"
 domain       = "dev.bankrec.example.com"
 registry     = "ghcr.io/your-org"
 image_tag    = "replace-with-git-sha"
+
+# Shared VPS whose host nginx owns 80/443 (see infra/nginx/bankrec-dev.conf.example).
+behind_host_proxy = true
+edge_host_port    = 8480
 
 # Pass all secrets via environment variables (TF_VAR_*) in GitHub Actions:
 # postgres_password    = "<set-via-TF_VAR_postgres_password>"

@@ -17,7 +17,7 @@ terraform {
 }
 
 provider "docker" {
-  host     = "ssh://${var.vps_user}@${var.vps_host}:22"
+  host     = "ssh://${var.vps_user}@${var.vps_host}:${var.vps_ssh_port}"
   ssh_opts = ["-o", "StrictHostKeyChecking=accept-new", "-i", var.ssh_key_path]
 }
 
@@ -31,6 +31,8 @@ module "runtime" {
   bind_ip                = "127.0.0.1" # Only Caddy publishes ports 80/443 publicly (§10.4)
   enable_tls             = true
   domain                 = var.domain
+  tls_behind_host_proxy  = var.behind_host_proxy
+  edge_host_port         = var.edge_host_port
 
   postgres_password        = var.postgres_password
   rabbitmq_password        = var.rabbitmq_password

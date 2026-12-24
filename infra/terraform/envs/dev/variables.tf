@@ -3,6 +3,17 @@ variable "vps_host" {
   type        = string
 }
 
+variable "vps_ssh_port" {
+  description = "SSH port of the dev VPS used by the Terraform Docker provider (e.g. 2222 when sshd does not listen on 22)."
+  type        = number
+  default     = 22
+
+  validation {
+    condition     = var.vps_ssh_port >= 1 && var.vps_ssh_port <= 65535
+    error_message = "vps_ssh_port must be between 1 and 65535."
+  }
+}
+
 variable "vps_user" {
   description = "SSH deploy user on the dev VPS (member of the docker group, key-only auth)."
   type        = string
@@ -17,6 +28,18 @@ variable "ssh_key_path" {
 variable "domain" {
   description = "Public DNS hostname terminated by Caddy with Let's Encrypt TLS (e.g. dev.bankrec.example.com)."
   type        = string
+}
+
+variable "behind_host_proxy" {
+  description = "True when the VPS host nginx already owns ports 80/443: Caddy listens on 127.0.0.1:edge_host_port and nginx terminates TLS for var.domain."
+  type        = bool
+  default     = true
+}
+
+variable "edge_host_port" {
+  description = "Loopback port the host nginx proxies to (Caddy edge) when behind_host_proxy is true."
+  type        = number
+  default     = 8480
 }
 
 variable "registry" {

@@ -17,7 +17,7 @@ variable "region" {
 variable "azs" {
   description = "Availability zones for VPC subnets."
   type        = list(string)
-  default     = ["ap-southeast-1a", "ap-southeast-1b"]
+  default     = ["ap-southeast-2a", "ap-southeast-2b"]
 }
 
 variable "vpc_cidr" {

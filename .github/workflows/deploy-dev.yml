@@ -104,8 +104,11 @@ jobs:
           OWNER: ${{ github.repository_owner }}
           TF_VAR_vps_host: ${{ vars.DEV_VPS_HOST }}
           TF_VAR_vps_user: ${{ vars.DEV_VPS_USER || 'deploy' }}
+          TF_VAR_vps_ssh_port: ${{ vars.DEV_VPS_SSH_PORT || '22' }}
           TF_VAR_ssh_key_path: /home/runner/.ssh/dev_vps_key
           TF_VAR_domain: ${{ vars.DEV_DOMAIN }}
+          TF_VAR_behind_host_proxy: ${{ vars.DEV_BEHIND_HOST_PROXY || 'true' }}
+          TF_VAR_edge_host_port: ${{ vars.DEV_EDGE_HOST_PORT || '8480' }}
           TF_VAR_image_tag: ${{ needs.build-and-push-ghcr.outputs.image_tag }}
           TF_VAR_postgres_password: ${{ secrets.DEV_POSTGRES_PASSWORD }}
           TF_VAR_rabbitmq_password: ${{ secrets.DEV_RABBITMQ_PASSWORD }}
@@ -129,6 +132,10 @@ jobs:
           MIGRATE_IMAGE="ghcr.io/${OWNER_LOWER}/migrate:${IMAGE_TAG}"
           export TF_VAR_registry="ghcr.io/${OWNER_LOWER}"
 
+          if [[ ! "${TF_VAR_vps_ssh_port}" =~ ^[0-9]{1,5}$ ]]; then
+            echo "Invalid DEV_VPS_SSH_PORT" >&2
+            exit 1
+          fi
           if [ -z "${TF_STATE_BUCKET}" ]; then
             echo "TF_STATE_BUCKET repository variable must be set" >&2
             exit 1
@@ -159,7 +166,7 @@ jobs:
             "IDENTITY_DB_PASSWORD=${TF_VAR_identity_db_password}" \
             "IMPORT_DB_PASSWORD=${TF_VAR_import_db_password}" \
             "LEDGER_DB_PASSWORD=${TF_VAR_ledger_db_password}" \
-          | ssh -o StrictHostKeyChecking=accept-new -i ~/.ssh/dev_vps_key \
+          | ssh -o StrictHostKeyChecking=accept-new -p "${TF_VAR_vps_ssh_port}" -i ~/.ssh/dev_vps_key \
             "${TF_VAR_vps_user}@${TF_VAR_vps_host}" \
             "docker pull '${MIGRATE_IMAGE}' && docker run --rm --network bankrec-dev --env-file /dev/stdin '${MIGRATE_IMAGE}'"
 

@@ -131,8 +131,20 @@ locals {
     ssl_options.fail_if_no_peer_cert = false
   EOF
 
+  # Behind a host reverse proxy (shared VPS whose nginx already owns 80/443), Caddy serves plain
+  # HTTP on a loopback port and the host proxy terminates public TLS (§10.4).
+  caddy_site_address = var.tls_behind_host_proxy ? "http://${var.domain}" : var.domain
+  caddy_global_options = var.tls_behind_host_proxy ? join("\n", [
+    "{",
+    "  servers {",
+    "    trusted_proxies static private_ranges",
+    "  }",
+    "}",
+    "",
+  ]) : ""
+
   caddyfile_tls = <<-EOF
-    ${var.domain} {
+    ${local.caddy_site_address} {
       handle /oauth/* {
         reverse_proxy https://identity-service:${var.identity_service_port} {
           transport http {
@@ -159,7 +171,7 @@ locals {
   EOF
 
   caddyfile_plain = <<-EOF
-    ${var.domain} {
+    ${local.caddy_site_address} {
       handle /oauth/* {
         reverse_proxy identity-service:${var.identity_service_port}
       }
@@ -173,7 +185,7 @@ locals {
     }
   EOF
 
-  caddyfile = var.enable_internal_tls ? local.caddyfile_tls : local.caddyfile_plain
+  caddyfile = "${local.caddy_global_options}${var.enable_internal_tls ? local.caddyfile_tls : local.caddyfile_plain}"
 }
 
 resource "docker_network" "this" {
@@ -505,14 +517,23 @@ resource "docker_container" "caddy" {
     }
   }
 
-  ports {
-    internal = 80
-    external = 80
+  # Public edge: Caddy owns 80/443 and obtains Let's Encrypt certificates itself.
+  dynamic "ports" {
+    for_each = var.tls_behind_host_proxy ? [] : [80, 443]
+    content {
+      internal = ports.value
+      external = ports.value
+    }
   }
 
-  ports {
-    internal = 443
-    external = 443
+  # Behind host proxy: plain HTTP on loopback only; the host nginx terminates TLS.
+  dynamic "ports" {
+    for_each = var.tls_behind_host_proxy ? [var.edge_host_port] : []
+    content {
+      internal = 80
+      external = ports.value
+      ip       = var.bind_ip
+    }
   }
 
   lifecycle {
