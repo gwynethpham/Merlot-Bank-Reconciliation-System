@@ -1,4 +1,4 @@
-FROM node:24-alpine AS builder
+FROM node:26-alpine AS builder
 WORKDIR /app
 
 RUN corepack enable
@@ -15,7 +15,7 @@ RUN pnpm install --frozen-lockfile --filter .
 COPY scripts/ ./scripts/
 RUN ./node_modules/.bin/tsc -p scripts/tsconfig.json
 
-FROM node:24-alpine AS prod-deps
+FROM node:26-alpine AS prod-deps
 WORKDIR /app
 
 RUN corepack enable && corepack prepare pnpm@12.23.0 --activate
@@ -29,7 +29,7 @@ COPY apps/processing-service/package.json ./apps/processing-service/package.json
 
 RUN pnpm install --frozen-lockfile --prod --filter .
 
-FROM node:24-alpine AS runner
+FROM node:26-alpine AS runner
 WORKDIR /app
 
 RUN apk upgrade --no-cache \
