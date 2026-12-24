@@ -19,6 +19,17 @@ terraform {
 provider "docker" {
   host     = "ssh://${var.vps_user}@${var.vps_host}:${var.vps_ssh_port}"
   ssh_opts = ["-o", "StrictHostKeyChecking=accept-new", "-i", var.ssh_key_path]
+
+  # GHCR packages are private: the VPS daemon pulls app images with these
+  # credentials (sent per pull, never written to state or the VPS disk).
+  dynamic "registry_auth" {
+    for_each = var.registry_password == null ? [] : [1]
+    content {
+      address  = split("/", var.registry)[0]
+      username = var.registry_username
+      password = var.registry_password
+    }
+  }
 }
 
 module "runtime" {
