@@ -87,7 +87,7 @@ jobs:
           aws-region: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
 
       - name: Setup Terraform
-        uses: hashicorp/setup-terraform@v3
+        uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: 1.11.4
           terraform_wrapper: false
